@@ -77,46 +77,46 @@ const getProxiedImageUrl = (url) => {
 };
 
 const getDynamicPriceStyle = (price, layout = 'landscape') => {
-    const text = `${Number(price || 0).toFixed(2)}`;
+    const text = `₹${Number(price || 0).toFixed(2)}`;
     const len = text.length;
     let fontSize = '24px';
 
     if (layout === 'landscape_3') {
-        if (len <= 5) fontSize = '58px';
-        else if (len <= 7) fontSize = '50px';
-        else if (len <= 9) fontSize = '42px';
+        if (len <= 6) fontSize = '58px';
+        else if (len <= 8) fontSize = '50px';
+        else if (len <= 10) fontSize = '42px';
         else fontSize = '36px';
     } else if (layout === 'landscape_4') {
-        if (len <= 5) fontSize = '52px';
-        else if (len <= 7) fontSize = '44px';
-        else if (len <= 9) fontSize = '38px';
+        if (len <= 6) fontSize = '52px';
+        else if (len <= 8) fontSize = '44px';
+        else if (len <= 10) fontSize = '38px';
         else fontSize = '32px';
     } else if (layout === 'landscape_6') {
-        if (len <= 5) fontSize = '42px';
-        else if (len <= 7) fontSize = '36px';
-        else if (len <= 9) fontSize = '30px';
+        if (len <= 6) fontSize = '42px';
+        else if (len <= 8) fontSize = '36px';
+        else if (len <= 10) fontSize = '30px';
         else fontSize = '26px';
     } else if (layout === 'landscape_12') {
-        if (len <= 5) fontSize = '30px';
-        else if (len <= 7) fontSize = '26px';
-        else if (len <= 9) fontSize = '22px';
+        if (len <= 6) fontSize = '30px';
+        else if (len <= 8) fontSize = '26px';
+        else if (len <= 10) fontSize = '22px';
         else fontSize = '19px';
     } else if (layout === 'portrait_12') {
         // 3x4 Portrait (12 Tags - Standard Matching Uploaded Tags)
-        if (len <= 5) fontSize = '34px';
-        else if (len <= 7) fontSize = '29px';
-        else if (len <= 9) fontSize = '25px';
+        if (len <= 6) fontSize = '34px';
+        else if (len <= 8) fontSize = '29px';
+        else if (len <= 10) fontSize = '25px';
         else fontSize = '22px';
     } else if (layout === 'portrait') {
-        if (len <= 5) fontSize = '28px';
-        else if (len <= 7) fontSize = '24px';
-        else if (len <= 9) fontSize = '21px';
+        if (len <= 6) fontSize = '28px';
+        else if (len <= 8) fontSize = '24px';
+        else if (len <= 10) fontSize = '21px';
         else fontSize = '18px';
     } else {
         // default 4x4 landscape (16 tags)
-        if (len <= 5) fontSize = '26px';
-        else if (len <= 7) fontSize = '22px';
-        else if (len <= 9) fontSize = '19px';
+        if (len <= 6) fontSize = '26px';
+        else if (len <= 8) fontSize = '22px';
+        else if (len <= 10) fontSize = '19px';
         else fontSize = '16px';
     }
 
@@ -124,8 +124,12 @@ const getDynamicPriceStyle = (price, layout = 'landscape') => {
         fontSize,
         fontFamily: "'Inter', 'Montserrat', -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, 'Helvetica Neue', Arial, sans-serif",
         fontWeight: '900',
-        lineHeight: '1',
+        lineHeight: '1.05',
         color: '#000000',
+        backgroundColor: '#ffff00',
+        padding: '0.04em 0.22em',
+        borderRadius: '3px',
+        display: 'inline-block',
         textTransform: 'uppercase',
         whiteSpace: 'nowrap',
     };
@@ -3032,19 +3036,19 @@ export default function PrintOffersPage() {
                                                                     /* HORIZONTAL TAG LAYOUT (1x3 & 2x2: Left Image, Right Logo + Title + Massive Price) */
                                                                     <div className="w-full h-full flex flex-row items-center relative z-10 px-1 py-1">
                                                                         {/* Left: Product Image */}
-                                                                        <div className="w-[42%] sm:w-[45%] h-full flex items-center justify-center p-1.5 relative overflow-hidden shrink-0 z-0">
-                                                                            {showProductImages && (
+                                                                        {showProductImages && (
+                                                                            <div className="w-[42%] sm:w-[45%] h-full flex items-center justify-center p-1.5 relative overflow-hidden shrink-0 z-0">
                                                                                 <img
                                                                                     src={getProxiedImageUrl(product.image)}
                                                                                     alt={product.name}
                                                                                     className="max-w-[95%] max-h-[92%] object-contain"
                                                                                     referrerPolicy="no-referrer"
                                                                                 />
-                                                                            )}
-                                                                        </div>
+                                                                            </div>
+                                                                        )}
 
-                                                                        {/* Right: Logo, Title, Price */}
-                                                                        <div className="w-[58%] sm:w-[55%] h-full flex flex-col justify-between items-center text-center py-1.5 px-1 box-border min-w-0 relative z-10">
+                                                                        {/* Right / Center: Logo, Title, Price */}
+                                                                        <div className={`${showProductImages ? 'w-[58%] sm:w-[55%] justify-between py-1.5 px-1' : 'w-full justify-center gap-2 sm:gap-3 py-2 px-3'} h-full flex flex-col items-center text-center box-border min-w-0 relative z-10`}>
                                                                             {/* Top: BIG SAVE Smile Logo */}
                                                                             <div className="w-full flex flex-col items-center justify-center shrink-0 pt-0.5">
                                                                                 <img
@@ -3064,7 +3068,7 @@ export default function PrintOffersPage() {
                                                                             </div>
 
                                                                             {/* Middle: Product Title */}
-                                                                            <div className="flex-1 flex items-center justify-center w-full px-1 my-auto min-h-0">
+                                                                            <div className={`flex items-center justify-center w-full px-1 min-h-0 ${showProductImages ? 'flex-1 my-auto' : 'my-1 sm:my-2'}`}>
                                                                                 <h2 
                                                                                     className="font-black leading-tight tracking-tight text-center uppercase"
                                                                                     style={getDynamicTitleStyle(product.name, layout)}
@@ -3074,9 +3078,9 @@ export default function PrintOffersPage() {
                                                                             </div>
 
                                                                             {/* Bottom: Normal Price & Unit (e.g. 45.00 / KG) */}
-                                                                            <div className="flex items-baseline justify-center w-full whitespace-nowrap shrink-0 mt-auto pt-0.5">
+                                                                            <div className={`flex items-baseline justify-center w-full whitespace-nowrap shrink-0 ${showProductImages ? 'mt-auto pt-0.5' : 'pt-0.5'}`}>
                                                                                 <span style={getDynamicPriceStyle(sellingPrice, layout)}>
-                                                                                    {Number(sellingPrice || 0).toFixed(2)}
+                                                                                    ₹{Number(sellingPrice || 0).toFixed(2)}
                                                                                 </span>
                                                                                 <span className="ml-1" style={getDynamicUnitStyle(layout)}>
                                                                                     / {(product.unit || 'KG').toUpperCase()}
@@ -3086,13 +3090,13 @@ export default function PrintOffersPage() {
                                                                     </div>
                                                                     ) : (
                                                                         /* VERTICAL TAG LAYOUT (3x4 Portrait, 3x5, 3x2, 4x3, 4x4: Top Logo, Title, Center Image, Bottom Price) */
-                                                                        <div className="w-full h-full flex flex-col justify-between items-center text-center p-1.5 sm:p-2 box-border relative overflow-hidden z-10">
+                                                                        <div className={`w-full h-full flex flex-col ${showProductImages ? 'justify-between' : 'justify-center gap-1.5 sm:gap-2.5 my-auto'} items-center text-center p-1.5 sm:p-2 box-border relative overflow-hidden z-10`}>
                                                                             {/* Top: BIG SAVE Smile Logo */}
                                                                             <div className="w-full flex flex-col items-center justify-center shrink-0 relative z-10 pt-0.5">
                                                                                 <img
                                                                                     src={logoImage || "/images/big_save_smile_logo.png"}
                                                                                     alt="BIG SAVE Smile Logo"
-                                                                                    className="h-5 sm:h-6 max-w-[65%] object-contain"
+                                                                                    className={`${showProductImages ? 'h-5 sm:h-6' : 'h-6 sm:h-7'} max-w-[65%] object-contain`}
                                                                                 />
                                                                                 {showBadges && mrpVal > 0 && (
                                                                                     <div className="mt-0.5 text-[10px] font-black text-black uppercase tracking-tight flex items-center justify-center gap-1">
@@ -3106,7 +3110,7 @@ export default function PrintOffersPage() {
                                                                             </div>
 
                                                                             {/* Upper Middle: Product Title */}
-                                                                            <div className="w-full shrink-0 px-1 my-0.5 relative z-10">
+                                                                            <div className={`w-full shrink-0 px-1 relative z-10 ${showProductImages ? 'my-0.5' : 'my-1'}`}>
                                                                                 <h2 
                                                                                     className="font-black leading-tight tracking-tight text-center uppercase"
                                                                                     style={getDynamicTitleStyle(product.name, layout)}
@@ -3128,9 +3132,9 @@ export default function PrintOffersPage() {
                                                                             )}
 
                                                                             {/* Bottom: Normal Price & Unit (e.g. 15.90 / KG) */}
-                                                                            <div className="flex items-baseline justify-center w-full whitespace-nowrap shrink-0 mt-auto pt-0.5 relative z-10">
+                                                                            <div className={`flex items-baseline justify-center w-full whitespace-nowrap shrink-0 relative z-10 ${showProductImages ? 'mt-auto pt-0.5' : 'pt-0.5'}`}>
                                                                                 <span style={getDynamicPriceStyle(sellingPrice, layout)}>
-                                                                                    {Number(sellingPrice || 0).toFixed(2)}
+                                                                                    ₹{Number(sellingPrice || 0).toFixed(2)}
                                                                                 </span>
                                                                                 <span className="ml-1" style={getDynamicUnitStyle(layout)}>
                                                                                     / {(product.unit || 'KG').toUpperCase()}
@@ -3651,7 +3655,7 @@ export default function PrintOffersPage() {
                                         </span>
                                         <span className="font-extrabold text-emerald-900">
                                             {printMode === 'sheet' ? (
-                                                `${Number(editPrice || 0).toFixed(2)} / ${(editUnit || 'KG').toUpperCase()}`
+                                                `₹${Number(editPrice || 0).toFixed(2)} / ${(editUnit || 'KG').toUpperCase()}`
                                             ) : (
                                                 mrpNum > 0 && diff > 0 ? `Save ₹${diff.toFixed(2)} (${offPercent}% OFF)` : `Selling Price: ₹${priceNum.toFixed(2)}`
                                             )}
