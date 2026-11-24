@@ -643,6 +643,7 @@ export default function PrintOffersPage() {
     const [loading, setLoading] = useState(true);
     const [layout, setLayout] = useState('portrait_12'); // 'portrait_12' (default 3x4 A4) | 'portrait' | 'landscape_3' | 'landscape_4' | 'landscape_6' | 'landscape_12' | 'landscape'
     const [saving, setSaving] = useState(false);
+    const [savingProgress, setSavingProgress] = useState('');
 
     // Poster Mode States
     const [printMode, setPrintMode] = useState('sheet'); // 'sheet' | 'poster' | 'normal_poster'
@@ -1201,48 +1202,184 @@ export default function PrintOffersPage() {
         }
     };
 
-    const handleSaveAllAsPng = async () => {
+    const downloadCanvasBlob = (canvas, filename) => {
+        return new Promise((resolve) => {
+            if (canvas.toBlob) {
+                canvas.toBlob((blob) => {
+                    if (!blob) {
+                        const dataUrl = canvas.toDataURL('image/png');
+                        const link = document.createElement('a');
+                        link.download = filename;
+                        link.href = dataUrl;
+                        document.body.appendChild(link);
+                        link.click();
+                        document.body.removeChild(link);
+                        resolve();
+                        return;
+                    }
+                    const url = URL.createObjectURL(blob);
+                    const link = document.createElement('a');
+                    link.download = filename;
+                    link.href = url;
+                    document.body.appendChild(link);
+                    link.click();
+                    document.body.removeChild(link);
+                    setTimeout(() => {
+                        URL.revokeObjectURL(url);
+                        resolve();
+                    }, 250);
+                }, 'image/png');
+            } else {
+                const dataUrl = canvas.toDataURL('image/png');
+                const link = document.createElement('a');
+                link.download = filename;
+                link.href = dataUrl;
+                document.body.appendChild(link);
+                link.click();
+                document.body.removeChild(link);
+                resolve();
+            }
+        });
+    };
+
+    const handleSavePageAsPng = async (pageIdx, totalPages) => {
         setSaving(true);
+        setSavingProgress(`Saving Sheet ${pageIdx + 1}...`);
         try {
             const html2canvas = (await import('html2canvas-pro')).default;
-            const element = (printMode === 'poster' || printMode === 'normal_poster')
-                ? (document.getElementById('normal-poster-a4-target') || document.getElementById('promotional-poster-a4-target') || document.getElementById('print-offers-container'))
-                : document.getElementById('print-offers-container');
-            if (!element) {
-                alert("Error: Print container not found.");
+            const pageEl = document.getElementById(`sheet-page-${pageIdx}`) || 
+                           document.querySelectorAll('#print-offers-container .sheet-page')[pageIdx];
+            if (!pageEl) {
+                alert(`Error: Sheet page ${pageIdx + 1} not found.`);
                 return;
             }
 
-            // Calculate exact A4 dimensions at 96 CSS DPI (297mm = 1122.52px, 210mm = 793.70px)
-            const targetWidthPx = isPageLandscape ? 1122.52 : 793.70;
-            const targetHeightPx = isPageLandscape ? 793.70 : 1122.52;
+            const targetWidthPx = isSheetLandscape ? 1122.52 : 793.70;
+            const targetHeightPx = isSheetLandscape ? 793.70 : 1122.52;
 
-            // Scale 3.125 produces exact 3508px x 2480px (300 DPI A4 print standard)
-            const canvas = await html2canvas(element, {
+            const canvas = await html2canvas(pageEl, {
                 scale: 3.125,
                 useCORS: true,
                 backgroundColor: '#ffffff',
                 width: targetWidthPx,
                 height: targetHeightPx,
-                windowWidth: targetWidthPx,
-                windowHeight: targetHeightPx,
+                scrollX: 0,
+                scrollY: 0,
+                windowWidth: Math.max(document.documentElement.scrollWidth, 1200),
+                windowHeight: Math.max(document.documentElement.scrollHeight, 10000),
+                onclone: (clonedDoc, clonedEl) => {
+                    if (clonedEl) {
+                        clonedEl.style.border = 'none';
+                        clonedEl.style.boxShadow = 'none';
+                    }
+                },
                 logging: false
             });
 
-            const dataUrl = canvas.toDataURL('image/png');
-            const link = document.createElement('a');
-            link.download = printMode === 'normal_poster'
-                ? `normal-price-poster-${posterLayout}-${isLandscapePoster ? 'landscape' : 'portrait'}.png` 
-                : printMode === 'poster'
-                    ? `promotional-poster-${posterLayout}-${isLandscapePoster ? 'landscape' : 'portrait'}.png` 
+            const fileName = (totalPages > 1)
+                ? `standard-tags-sheet-${layout}-page-${pageIdx + 1}.png`
+                : `standard-tags-sheet-${layout}.png`;
+
+            await downloadCanvasBlob(canvas, fileName);
+        } catch (error) {
+            console.error("Error saving sheet page as PNG:", error);
+            alert("Failed to save sheet page as PNG. Please try again.");
+        } finally {
+            setSaving(false);
+            setSavingProgress('');
+        }
+    };
+
+    const handleSaveAllAsPng = async () => {
+        setSaving(true);
+        try {
+            const html2canvas = (await import('html2canvas-pro')).default;
+
+            if (printMode === 'poster' || printMode === 'normal_poster') {
+                const element = (printMode === 'poster' || printMode === 'normal_poster')
+                    ? (document.getElementById('normal-poster-a4-target') || document.getElementById('promotional-poster-a4-target') || document.getElementById('print-offers-container'))
+                    : document.getElementById('print-offers-container');
+                if (!element) {
+                    alert("Error: Print container not found.");
+                    return;
+                }
+
+                // Calculate exact A4 dimensions at 96 CSS DPI (297mm = 1122.52px, 210mm = 793.70px)
+                const targetWidthPx = isLandscapePoster ? 1122.52 : 793.70;
+                const targetHeightPx = isLandscapePoster ? 793.70 : 1122.52;
+
+                setSavingProgress('Saving Poster...');
+                // Scale 3.125 produces exact 3508px x 2480px (300 DPI A4 print standard)
+                const canvas = await html2canvas(element, {
+                    scale: 3.125,
+                    useCORS: true,
+                    backgroundColor: '#ffffff',
+                    width: targetWidthPx,
+                    height: targetHeightPx,
+                    scrollX: 0,
+                    scrollY: 0,
+                    logging: false
+                });
+
+                const downloadName = printMode === 'normal_poster'
+                    ? `normal-price-poster-${posterLayout}-${isLandscapePoster ? 'landscape' : 'portrait'}.png` 
+                    : `promotional-poster-${posterLayout}-${isLandscapePoster ? 'landscape' : 'portrait'}.png`;
+
+                await downloadCanvasBlob(canvas, downloadName);
+                return;
+            }
+
+            // STANDARD TAG SHEET MODE: Save each sheet page as its own PNG
+            const pageElements = document.querySelectorAll('#print-offers-container .sheet-page');
+            if (!pageElements || pageElements.length === 0) {
+                alert("No tag sheets found to save. Please select tags first.");
+                return;
+            }
+
+            const targetWidthPx = isSheetLandscape ? 1122.52 : 793.70;
+            const targetHeightPx = isSheetLandscape ? 793.70 : 1122.52;
+            const total = pageElements.length;
+
+            for (let i = 0; i < total; i++) {
+                const pageEl = pageElements[i];
+                setSavingProgress(total > 1 ? `Saving Sheet ${i + 1} of ${total}...` : 'Saving Sheet...');
+
+                // Small pause between multiple page renders to allow browser to handle downloads cleanly
+                if (i > 0) {
+                    await new Promise(resolve => setTimeout(resolve, 600));
+                }
+
+                const canvas = await html2canvas(pageEl, {
+                    scale: 3.125,
+                    useCORS: true,
+                    backgroundColor: '#ffffff',
+                    width: targetWidthPx,
+                    height: targetHeightPx,
+                    scrollX: 0,
+                    scrollY: 0,
+                    windowWidth: Math.max(document.documentElement.scrollWidth, 1200),
+                    windowHeight: Math.max(document.documentElement.scrollHeight, 10000),
+                    onclone: (clonedDoc, clonedEl) => {
+                        if (clonedEl) {
+                            clonedEl.style.border = 'none';
+                            clonedEl.style.boxShadow = 'none';
+                        }
+                    },
+                    logging: false
+                });
+
+                const fileName = total > 1
+                    ? `standard-tags-sheet-${layout}-page-${i + 1}.png`
                     : `standard-tags-sheet-${layout}.png`;
-            link.href = dataUrl;
-            link.click();
+
+                await downloadCanvasBlob(canvas, fileName);
+            }
         } catch (error) {
             console.error("Error saving sheet as PNG:", error);
             alert("Failed to save sheet as PNG. Please try again.");
         } finally {
             setSaving(false);
+            setSavingProgress('');
         }
     };
 
@@ -1278,6 +1415,25 @@ export default function PrintOffersPage() {
     // Mathematically split remaining A4 height: A4 Portrait = 297mm (Grid = 210mm). A4 Landscape = 210mm (Grid = 134mm).
     const gridAvailableHeight = isLandscapePoster ? 134 : 210;
     const posterCardHeight = `${gridAvailableHeight / posterRows}mm`;
+
+    // Standard Tag Sheet pagination calculation for UI counts
+    let calculatedSheetItemsPerPage = 12;
+    if (layout === 'landscape_3') calculatedSheetItemsPerPage = 3;
+    else if (layout === 'portrait_12') calculatedSheetItemsPerPage = 12;
+    else if (layout === 'portrait') calculatedSheetItemsPerPage = 15;
+    else if (layout === 'landscape_4') calculatedSheetItemsPerPage = 4;
+    else if (layout === 'landscape_6') calculatedSheetItemsPerPage = 6;
+    else if (layout === 'landscape_12') calculatedSheetItemsPerPage = 12;
+    else if (layout === 'landscape') calculatedSheetItemsPerPage = 16;
+
+    const sheetPool = normalProducts.length > 0 ? normalProducts : products;
+    const sheetHasSelection = selectedProductIds.size > 0;
+    const sheetSourcePool = (showSelectedOnly || sheetHasSelection)
+        ? sheetPool.filter(p => selectedProductIds.has(p.id))
+        : sheetPool;
+    const sheetPagesCount = sheetSourcePool.length > 0 
+        ? Math.ceil(sheetSourcePool.length / calculatedSheetItemsPerPage) 
+        : 0;
 
     const posterLayoutConfigs = {
         '1': {
@@ -1518,9 +1674,24 @@ export default function PrintOffersPage() {
                                         type="button"
                                         onClick={handleSaveAllAsPng}
                                         disabled={saving}
-                                        className="bg-purple-600 hover:bg-purple-700 text-white px-3.5 py-2 rounded-xl font-bold text-xs shadow-sm transition cursor-pointer disabled:opacity-50"
+                                        className="bg-purple-600 hover:bg-purple-700 text-white px-3.5 py-2 rounded-xl font-bold text-xs shadow-sm transition cursor-pointer disabled:opacity-50 flex items-center gap-1.5"
+                                        title={sheetPagesCount > 1 ? `Save all ${sheetPagesCount} tag sheets as PNG files` : 'Save as PNG'}
                                     >
-                                        {saving ? 'Saving...' : 'Save PNG'}
+                                        {saving ? (
+                                            <>
+                                                <span className="inline-block animate-spin">⏳</span>
+                                                <span>{savingProgress || 'Saving...'}</span>
+                                            </>
+                                        ) : (
+                                            <>
+                                                <span>💾</span>
+                                                <span>
+                                                    {sheetPagesCount > 1 
+                                                        ? `Save All PNG (${sheetPagesCount} Sheets)` 
+                                                        : 'Save PNG'}
+                                                </span>
+                                            </>
+                                        )}
                                     </button>
                                     <button
                                         type="button"
@@ -2362,9 +2533,16 @@ export default function PrintOffersPage() {
                             <button
                                 onClick={handleSaveAllAsPng}
                                 disabled={saving || selectedProductIds.size === 0}
-                                className="bg-purple-600 hover:bg-purple-700 text-white px-6 py-2.5 rounded-xl font-bold text-xs shadow-md transition-all cursor-pointer disabled:opacity-50"
+                                className="bg-purple-600 hover:bg-purple-700 text-white px-6 py-2.5 rounded-xl font-bold text-xs shadow-md transition-all cursor-pointer disabled:opacity-50 flex items-center gap-2"
                             >
-                                {saving ? 'Saving...' : 'Save Poster as PNG'}
+                                {saving ? (
+                                    <>
+                                        <span className="inline-block animate-spin">⏳</span>
+                                        <span>{savingProgress || 'Saving...'}</span>
+                                    </>
+                                ) : (
+                                    'Save Poster as PNG'
+                                )}
                             </button>
                             <button
                                 onClick={() => window.print()}
@@ -2952,8 +3130,42 @@ export default function PrintOffersPage() {
 
                             return pages.map((pageProducts, pageIdx) => (
                                 <div 
-                                    key={`sheet-page-${pageIdx}`}
-                                    className="sheet-page w-full flex flex-col justify-between bg-white overflow-hidden page-break-after-always print:break-after-page shadow-sm print:shadow-none border border-gray-200 print:border-none relative box-border mx-auto"
+                                    key={`sheet-page-wrapper-${pageIdx}`}
+                                    className="w-full flex flex-col items-center mb-8 print:mb-0"
+                                >
+                                    {/* Page Action Bar on Screen */}
+                                    <div 
+                                        data-html2canvas-ignore
+                                        className="w-full flex items-center justify-between bg-slate-100 border border-slate-300 px-3 py-1.5 rounded-t-xl text-xs font-bold text-slate-700 print:hidden select-none shadow-xs mb-1"
+                                        style={{
+                                            width: isSheetLandscape ? '297mm' : '210mm',
+                                            maxWidth: isSheetLandscape ? '297mm' : '210mm'
+                                        }}
+                                    >
+                                        <div className="flex items-center gap-2">
+                                            <span className="bg-emerald-600 text-white px-2 py-0.5 rounded text-[10px] font-black uppercase">
+                                                Sheet {pageIdx + 1} of {pages.length}
+                                            </span>
+                                            <span className="text-gray-600 text-[11px] font-semibold">
+                                                ({pageProducts.filter(p => !p.isPlaceholder).length} {pageProducts.filter(p => !p.isPlaceholder).length === 1 ? 'tag' : 'tags'})
+                                            </span>
+                                        </div>
+                                        <button
+                                            type="button"
+                                            onClick={() => handleSavePageAsPng(pageIdx, pages.length)}
+                                            disabled={saving}
+                                            className="bg-purple-600 hover:bg-purple-700 text-white px-2.5 py-1 rounded-lg text-xs font-bold transition flex items-center gap-1.5 shadow-xs cursor-pointer disabled:opacity-50"
+                                            title={`Save only Sheet ${pageIdx + 1} as PNG`}
+                                        >
+                                            <span>💾</span>
+                                            <span>Save Sheet {pageIdx + 1} as PNG</span>
+                                        </button>
+                                    </div>
+
+                                    {/* Printable A4 Sheet */}
+                                    <div 
+                                        id={`sheet-page-${pageIdx}`}
+                                        className="sheet-page w-full flex flex-col justify-between bg-white overflow-hidden page-break-after-always print:break-after-page shadow-sm print:shadow-none border border-gray-200 print:border-none relative box-border mx-auto"
                                     style={{
                                         width: isSheetLandscape ? '297mm' : '210mm',
                                         minWidth: isSheetLandscape ? '297mm' : '210mm',
@@ -3207,6 +3419,7 @@ export default function PrintOffersPage() {
                                                 {isSheetLandscape ? 'A4 Landscape Sheet' : 'A4 Portrait Sheet'} ({pageIdx + 1} of {pages.length}) | {layout === 'portrait_12' ? '3×4 Grid (12 Tags)' : (layout === 'portrait' ? '3×5 Grid (15 Tags)' : (layout === 'landscape_3' ? '1×3 Grid (3 Tags)' : (layout === 'landscape_4' ? '2×2 Grid (4 Tags)' : (layout === 'landscape_6' ? '3×2 Grid (6 Tags)' : (layout === 'landscape_12' ? '4×3 Grid (12 Tags)' : '4×4 Grid (16 Tags)')))))} | 300 DPI Print Quality
                                             </span>
                                         </footer>
+                                    </div>
                                 </div>
                             ));
                         })()}
