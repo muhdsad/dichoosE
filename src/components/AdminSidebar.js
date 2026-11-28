@@ -21,8 +21,10 @@ const AdminSidebar = () => {
 
     return (
         <div className="bg-gray-900 text-white w-64 min-h-screen flex flex-col transition-all duration-300">
-            <div className="h-20 flex items-center justify-center border-b border-gray-800">
-                <h1 className="text-2xl font-bold text-primary">Dichoos Admin</h1>
+            <div className="h-20 flex items-center justify-center border-b border-gray-800 px-4">
+                <Link href="/admin" className="flex items-center justify-center bg-white px-3 py-1.5 rounded-xl shadow-xs">
+                    <img src="/images/big_save_smile_logo.png" alt="BIG SAVE Smile" className="h-10 w-auto object-contain" />
+                </Link>
             </div>
 
             <nav className="flex-1 py-6">

@@ -70,15 +70,11 @@ const Navbar = () => {
                     {/* Brand Logo */}
                     <div className="flex-shrink-0 flex items-center">
                         <Link href="/" className="group flex items-center space-x-2">
-                            <div className="w-10 h-10 rounded-xl gradient-emerald flex items-center justify-center text-white shadow-md shadow-emerald-500/20 group-hover:scale-105 transition-transform duration-300">
-                                <FaLeaf className="w-5 h-5" />
-                            </div>
-                            <div className="flex flex-col">
-                                <span className="text-2xl md:text-3xl font-extrabold tracking-tight text-slate-900 leading-none group-hover:text-emerald-600 transition-colors">
-                                    dichoos<span className="text-emerald-500">.</span>
-                                </span>
-                                <span className="text-[10px] font-bold uppercase tracking-widest text-slate-600">Fresh Grocery</span>
-                            </div>
+                            <img
+                                src="/images/big_save_smile_logo.png"
+                                alt="BIG SAVE Smile Hypermarket"
+                                className="h-12 w-auto object-contain group-hover:scale-105 transition-transform duration-300"
+                            />
                         </Link>
                     </div>
 

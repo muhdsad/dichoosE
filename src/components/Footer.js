@@ -56,13 +56,12 @@ const Footer = () => {
                 <div className="grid grid-cols-1 md:grid-cols-5 gap-10">
                     {/* Brand Info Column */}
                     <div className="md:col-span-2 space-y-4">
-                        <Link href="/" className="inline-flex items-center space-x-2">
-                            <div className="w-9 h-9 rounded-xl gradient-emerald flex items-center justify-center text-white font-bold">
-                                <FaLeaf />
-                            </div>
-                            <span className="text-2xl font-extrabold text-white tracking-tight">
-                                dichoos<span className="text-emerald-500">.</span>
-                            </span>
+                        <Link href="/" className="inline-flex items-center space-x-2 bg-white px-3 py-1.5 rounded-xl shadow-xs">
+                            <img
+                                src="/images/big_save_smile_logo.png"
+                                alt="BIG SAVE Smile Hypermarket"
+                                className="h-10 w-auto object-contain"
+                            />
                         </Link>
                         <p className="text-xs text-slate-400 leading-relaxed max-w-sm">
                             Dichoos is your trusted neighborhood online grocery store committed to delivering farm-fresh vegetables, organic fruits, daily essentials, and brand products straight to your kitchen.

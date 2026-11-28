@@ -56,7 +56,10 @@ export default function AdminLayout({ children }) {
             <div className="flex-1 flex flex-col overflow-hidden print:overflow-visible">
                 {/* Header for All Screen Sizes */}
                 <header className="bg-white shadow-sm z-30 p-3 sm:p-4 flex justify-between items-center print:hidden relative border-b border-gray-200">
-                    <span className="font-extrabold text-gray-800 text-sm sm:text-base tracking-tight">Admin Panel</span>
+                    <Link href="/admin" className="flex items-center gap-2.5">
+                        <img src="/images/big_save_smile_logo.png" alt="BIG SAVE Smile Logo" className="h-8 w-auto object-contain" />
+                        <span className="font-extrabold text-gray-800 text-sm sm:text-base tracking-tight">Admin Panel</span>
+                    </Link>
                     
                     {/* Mobile Menu Dropdown Button */}
                     <div className="relative">

@@ -10,6 +10,10 @@ import WhatsAppButton from "../components/WhatsAppButton";
 export const metadata = {
   title: "dichoos — Farm Fresh Organic Grocery & Daily Essentials",
   description: "Order 100% organic farm fresh vegetables, fruits, dairy products, and daily groceries delivered to your doorstep within 2 hours.",
+  icons: {
+    icon: "/favicon.ico",
+    apple: "/images/big_save_smile_logo.png",
+  },
 };
 
 export const viewport = {
