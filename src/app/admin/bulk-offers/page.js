@@ -111,7 +111,7 @@ export default function BulkOffersPage() {
             if (p.id === productId) {
                 const updated = { ...p, [field]: value };
                 if (field === 'price') {
-                    if (!p.mrp || p.mrp === '' || p.mrp === p.price) {
+                    if (p.mrp && p.mrp === p.price) {
                         updated.mrp = value;
                     }
                 }

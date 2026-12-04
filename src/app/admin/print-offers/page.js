@@ -1,7 +1,7 @@
 "use client";
 import { useState, useEffect } from 'react';
 import { db } from '../../../lib/firebase';
-import { collection, getDocs, doc, updateDoc, deleteDoc } from 'firebase/firestore';
+import { collection, getDocs, doc, updateDoc, deleteDoc, deleteField } from 'firebase/firestore';
 import { getDirectDriveLink } from '../../../utils/productUtils';
 import { FaImage, FaTrash, FaCheck, FaTimes, FaUndo, FaSearch, FaPencilAlt, FaBookmark, FaSave } from 'react-icons/fa';
 
@@ -181,6 +181,33 @@ const getDynamicBadgeFontSize = (layout = 'landscape') => {
     if (layout === 'portrait_12') return '11px';
     if (layout === 'portrait') return '9.5px';
     return '10px';
+};
+
+const getSheetLogoStyle = (layout = 'portrait_12', showProductImages = true) => {
+    let height = '42px';
+    if (layout === 'landscape_3') {
+        height = showProductImages ? '50px' : '62px';
+    } else if (layout === 'landscape_4') {
+        height = showProductImages ? '62px' : '74px';
+    } else if (layout === 'landscape_6') {
+        height = showProductImages ? '58px' : '70px';
+    } else if (layout === 'portrait_12') {
+        height = showProductImages ? '46px' : '56px';
+    } else if (layout === 'portrait') {
+        height = showProductImages ? '38px' : '46px';
+    } else if (layout === 'landscape_12') {
+        height = showProductImages ? '44px' : '54px';
+    } else {
+        // default 4x4 landscape (16 tags)
+        height = showProductImages ? '34px' : '42px';
+    }
+
+    return {
+        height,
+        width: 'auto',
+        maxWidth: '85%',
+        objectFit: 'contain',
+    };
 };
 
 const getPosterDynamicTitleStyle = (name, layout, isLandscape = false) => {
@@ -687,7 +714,7 @@ export default function PrintOffersPage() {
     const [editPrice, setEditPrice] = useState('');
     const [editOfferPrice, setEditOfferPrice] = useState('');
     const [editImage, setEditImage] = useState('');
-    const [saveToDb, setSaveToDb] = useState(false);
+    const [saveToDb, setSaveToDb] = useState(true);
     const [savingPrice, setSavingPrice] = useState(false);
     const [deletingProduct, setDeletingProduct] = useState(false);
 
@@ -697,11 +724,11 @@ export default function PrintOffersPage() {
         setEditingProduct(product);
         setEditName(product.name || '');
         setEditUnit(product.unit || '1 KG');
-        setEditMrp(product.mrp !== undefined && product.mrp !== null ? String(product.mrp) : '');
+        setEditMrp(product.mrp !== undefined && product.mrp !== null && parseFloat(product.mrp) > 0 ? String(product.mrp) : '');
         setEditPrice(product.price !== undefined && product.price !== null ? String(product.price) : '');
         setEditOfferPrice(product.offerPrice !== undefined && product.offerPrice !== null ? String(product.offerPrice) : '');
         setEditImage(product.image || '');
-        setSaveToDb(false);
+        setSaveToDb(true);
     };
 
     const handleEditImageUpload = (e) => {
@@ -726,9 +753,10 @@ export default function PrintOffersPage() {
 
         const newName = editName.trim() || editingProduct.name;
         const newUnit = editUnit.trim() || '1 KG';
-        const newMrp = editMrp !== '' ? parseFloat(editMrp) : '';
-        const newPrice = editPrice !== '' ? parseFloat(editPrice) : '';
-        const newOfferPrice = editOfferPrice !== '' ? parseFloat(editOfferPrice) : '';
+        const parsedMrp = editMrp !== '' ? parseFloat(editMrp) : '';
+        const validMrp = parsedMrp !== '' && !isNaN(parsedMrp) && parsedMrp > 0 ? parsedMrp : '';
+        const newPrice = editPrice !== '' && !isNaN(parseFloat(editPrice)) ? parseFloat(editPrice) : '';
+        const newOfferPrice = editOfferPrice !== '' && !isNaN(parseFloat(editOfferPrice)) ? parseFloat(editOfferPrice) : '';
         const newImage = editImage;
 
         setSavingPrice(true);
@@ -739,7 +767,7 @@ export default function PrintOffersPage() {
                         ...p,
                         name: newName,
                         unit: newUnit,
-                        mrp: newMrp,
+                        mrp: validMrp,
                         price: newPrice,
                         offerPrice: newOfferPrice,
                         image: newImage
@@ -756,10 +784,35 @@ export default function PrintOffersPage() {
                 const updateData = {};
                 if (newName) updateData.name = newName;
                 if (newUnit) updateData.unit = newUnit;
-                if (newMrp !== '') updateData.mrp = newMrp;
-                if (newPrice !== '') updateData.price = newPrice;
-                if (newOfferPrice !== '') updateData.offerPrice = newOfferPrice;
-                updateData.image = newImage || '';
+
+                // Permanent MRP update or complete removal:
+                // If MRP has a valid positive value, keep that changed value permanently.
+                // If completely removed or 0, delete the field permanently from Firestore.
+                if (validMrp !== '') {
+                    updateData.mrp = validMrp;
+                } else {
+                    updateData.mrp = deleteField();
+                }
+
+                if (newPrice !== '') {
+                    updateData.price = newPrice;
+                }
+
+                if (newOfferPrice !== '' && newOfferPrice > 0) {
+                    updateData.offerPrice = newOfferPrice;
+                } else if (editOfferPrice === '' || newOfferPrice === 0) {
+                    updateData.offerPrice = deleteField();
+                }
+
+                if (newImage && newImage.startsWith('data:image')) {
+                    if (newImage.length < 800000) {
+                        updateData.image = newImage;
+                    }
+                } else if (newImage) {
+                    updateData.image = newImage;
+                } else {
+                    updateData.image = '';
+                }
 
                 await updateDoc(productRef, updateData);
             }
@@ -3258,7 +3311,7 @@ export default function PrintOffersPage() {
                                                                                 <img
                                                                                     src={logoImage || "/images/big_save_smile_logo.png"}
                                                                                     alt="BIG SAVE Smile Logo"
-                                                                                    className={`${layout === 'landscape_3' ? 'h-5 sm:h-6 md:h-7' : 'h-6 sm:h-7 md:h-8'} max-w-[65%] object-contain`}
+                                                                                    style={getSheetLogoStyle(layout, showProductImages)}
                                                                                 />
                                                                                 {showBadges && mrpVal > 0 && (
                                                                                     <div className="mt-0.5 text-xs font-black text-black uppercase tracking-tight flex items-center justify-center gap-1.5">
@@ -3300,7 +3353,7 @@ export default function PrintOffersPage() {
                                                                                 <img
                                                                                     src={logoImage || "/images/big_save_smile_logo.png"}
                                                                                     alt="BIG SAVE Smile Logo"
-                                                                                    className={`${showProductImages ? 'h-5 sm:h-6' : 'h-6 sm:h-7'} max-w-[65%] object-contain`}
+                                                                                    style={getSheetLogoStyle(layout, showProductImages)}
                                                                                 />
                                                                                 {showBadges && mrpVal > 0 && (
                                                                                     <div className="mt-0.5 text-[10px] font-black text-black uppercase tracking-tight flex items-center justify-center gap-1">
@@ -3877,7 +3930,7 @@ export default function PrintOffersPage() {
                                     onChange={(e) => setSaveToDb(e.target.checked)}
                                     className="w-4 h-4 text-indigo-600 rounded border-gray-300 focus:ring-indigo-500"
                                 />
-                                <span>Also update in Database (permanently)</span>
+                                <span>Also update in Database permanently (keeps until next change)</span>
                             </label>
                         </div>
 
