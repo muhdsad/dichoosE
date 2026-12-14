@@ -1,9 +1,12 @@
 "use client";
-import { useState, useEffect } from 'react';
+import { useState, useEffect, useRef } from 'react';
 import { db } from '../../../lib/firebase';
-import { collection, getDocs, doc, updateDoc, deleteDoc, deleteField } from 'firebase/firestore';
+import { collection, getDocs, addDoc, doc, updateDoc, deleteDoc, deleteField, writeBatch } from 'firebase/firestore';
+import * as XLSX from 'xlsx';
+import { useCategories } from '../../../context/CategoryContext';
 import { getDirectDriveLink } from '../../../utils/productUtils';
-import { FaImage, FaTrash, FaCheck, FaTimes, FaUndo, FaSearch, FaPencilAlt, FaBookmark, FaSave } from 'react-icons/fa';
+import { extractNamePriceRowsFromSheet, matchExcelRowsToProducts } from '../../../utils/excelOfferMatch';
+import { FaImage, FaTrash, FaCheck, FaTimes, FaUndo, FaSearch, FaPencilAlt, FaBookmark, FaSave, FaFileExcel, FaUpload, FaDownload, FaCheckCircle, FaExclamationTriangle, FaPlus } from 'react-icons/fa';
 
 const getProxiedImageUrl = (url) => {
     if (!url) return '/categories/default.png';
@@ -664,8 +667,15 @@ const getNormalPosterUnitFontSize = (layout, unit = '') => {
 };
 
 export default function PrintOffersPage() {
+    const { categories } = useCategories();
     const [products, setProducts] = useState([]);
     const [normalProducts, setNormalProducts] = useState([]);
+    const [allCatalogProducts, setAllCatalogProducts] = useState([]);
+    const originalCatalogRef = useRef({ products: [], normalProducts: [], allCatalogProducts: [] });
+    const excelFileInputRef = useRef(null);
+    const [excelUploadResult, setExcelUploadResult] = useState(null);
+    const [showExcelDetails, setShowExcelDetails] = useState(false);
+    const [savingExcelToDb, setSavingExcelToDb] = useState(false);
     const [searchTerm, setSearchTerm] = useState('');
     const [loading, setLoading] = useState(true);
     const [layout, setLayout] = useState('portrait_12'); // 'portrait_12' (default 3x4 A4) | 'portrait' | 'landscape_3' | 'landscape_4' | 'landscape_6' | 'landscape_12' | 'landscape'
@@ -696,6 +706,7 @@ export default function PrintOffersPage() {
     const [decorImage, setDecorImage] = useState(null);
     const [showProductImages, setShowProductImages] = useState(true);
     const [showBadges, setShowBadges] = useState(true);
+    const [showMrp, setShowMrp] = useState(true);
     const [showSelectedOnly, setShowSelectedOnly] = useState(true);
     const [isSheetPickerOpen, setIsSheetPickerOpen] = useState(true);
 
@@ -718,6 +729,194 @@ export default function PrintOffersPage() {
     const [savingPrice, setSavingPrice] = useState(false);
     const [deletingProduct, setDeletingProduct] = useState(false);
 
+    // Create New Product from Unmatched Excel Item Modal States
+    const [creatingFromUnmatched, setCreatingFromUnmatched] = useState(null);
+    const [newProdName, setNewProdName] = useState('');
+    const [newProdPrice, setNewProdPrice] = useState('');
+    const [newProdMrp, setNewProdMrp] = useState('');
+    const [newProdOfferPrice, setNewProdOfferPrice] = useState('');
+    const [newProdUnit, setNewProdUnit] = useState('1 KG');
+    const [newProdStock, setNewProdStock] = useState('');
+    const [newProdBrand, setNewProdBrand] = useState('');
+    const [newProdImage, setNewProdImage] = useState('');
+    const [newProdDescription, setNewProdDescription] = useState('');
+    const [newProdCategories, setNewProdCategories] = useState([]);
+    const [creatingProduct, setCreatingProduct] = useState(false);
+
+    const readImageFileAsDataUrl = (file, onLoad) => {
+        if (!file) return;
+        const reader = new FileReader();
+        reader.onload = (event) => onLoad(event.target.result);
+        reader.readAsDataURL(file);
+    };
+
+    const handleOpenCreateFromUnmatched = (item, unmatchedIdx) => {
+        const prefillName = item.excelName && item.excelName !== '(Blank)' ? item.excelName : '';
+        const prefillPrice = item.price !== null && item.price !== undefined ? String(item.price) : '';
+        setCreatingFromUnmatched({ ...item, unmatchedIdx });
+        setNewProdName(prefillName);
+        setNewProdPrice(prefillPrice);
+        setNewProdOfferPrice(printMode === 'poster' ? prefillPrice : '');
+        setNewProdMrp('');
+        setNewProdUnit('1 KG');
+        setNewProdStock('');
+        setNewProdBrand('');
+        setNewProdImage('');
+        setNewProdDescription('');
+        setNewProdCategories(printMode === 'poster' ? ['Offer'] : []);
+    };
+
+    const toggleNewProdCategory = (categoryValue) => {
+        setNewProdCategories(prev =>
+            prev.includes(categoryValue)
+                ? prev.filter(c => c !== categoryValue)
+                : [...prev, categoryValue]
+        );
+    };
+
+    const handleCreateProductFromUnmatched = async (e) => {
+        e.preventDefault();
+        if (!creatingFromUnmatched) return;
+
+        const trimmedName = newProdName.trim();
+        if (!trimmedName) {
+            alert('Please enter a product name.');
+            return;
+        }
+
+        const parsedPrice = newProdPrice !== '' ? parseFloat(newProdPrice) : NaN;
+        const parsedOfferPrice = newProdOfferPrice !== '' ? parseFloat(newProdOfferPrice) : NaN;
+        const hasValidPrice = !isNaN(parsedPrice) && parsedPrice > 0;
+        const hasValidOfferPrice = !isNaN(parsedOfferPrice) && parsedOfferPrice > 0;
+
+        if (!hasValidPrice && !hasValidOfferPrice) {
+            alert('Please enter a valid positive price.');
+            return;
+        }
+
+        const finalPrice = hasValidPrice ? parsedPrice : parsedOfferPrice;
+        const parsedMrp = newProdMrp !== '' && !isNaN(parseFloat(newProdMrp)) && parseFloat(newProdMrp) > 0
+            ? parseFloat(newProdMrp)
+            : 0;
+        const finalOfferPrice = hasValidOfferPrice ? parsedOfferPrice : null;
+
+        let finalCategories = [...newProdCategories];
+        if (finalOfferPrice && !finalCategories.includes('Offer')) {
+            finalCategories.push('Offer');
+        }
+
+        const convertedImage = newProdImage.startsWith('data:image')
+            ? newProdImage
+            : getDirectDriveLink(newProdImage.trim());
+        const dbImage = convertedImage.startsWith('data:image') && convertedImage.length >= 800000
+            ? ''
+            : convertedImage;
+
+        setCreatingProduct(true);
+        try {
+            const productPayload = {
+                name: trimmedName.toUpperCase(),
+                price: finalPrice,
+                mrp: parsedMrp,
+                unit: newProdUnit.trim() || '1 KG',
+                stock: newProdStock !== '' ? (parseInt(newProdStock, 10) || 0) : 0,
+                description: newProdDescription.trim(),
+                image: dbImage,
+                categories: finalCategories,
+                category: finalCategories.length > 0 ? finalCategories[0] : '',
+                subcategory: '',
+                offerPrice: finalOfferPrice,
+                offerStart: null,
+                offerEnd: null,
+                barcode: '',
+                brand: newProdBrand.trim(),
+                reorderLevel: 5,
+                location: '',
+                dietary: 'None',
+                expiryDate: null,
+                batchNumber: '',
+                isPublished: true,
+            };
+
+            const docRef = await addDoc(collection(db, 'products'), productPayload);
+            const createdProduct = {
+                id: docRef.id,
+                ...productPayload,
+                image: convertedImage,
+            };
+
+            const posterDisplayProduct = (printMode === 'poster' && !createdProduct.offerPrice)
+                ? { ...createdProduct, offerPrice: finalPrice }
+                : createdProduct;
+
+            const appendAndSort = (list, item) =>
+                [...list, item].sort((a, b) => (a.name || '').localeCompare(b.name || ''));
+
+            setAllCatalogProducts(prev => appendAndSort(prev, createdProduct));
+            setNormalProducts(prev => appendAndSort(prev, createdProduct));
+            if (finalOfferPrice || printMode === 'poster') {
+                setProducts(prev => appendAndSort(prev, posterDisplayProduct));
+            }
+
+            originalCatalogRef.current = {
+                allCatalogProducts: appendAndSort(originalCatalogRef.current.allCatalogProducts, createdProduct),
+                normalProducts: appendAndSort(originalCatalogRef.current.normalProducts, createdProduct),
+                products: finalOfferPrice
+                    ? appendAndSort(originalCatalogRef.current.products, createdProduct)
+                    : originalCatalogRef.current.products,
+            };
+
+            const newMatchedEntry = {
+                productId: createdProduct.id,
+                excelName: creatingFromUnmatched.excelName,
+                productName: createdProduct.name,
+                unit: createdProduct.unit,
+                oldPrice: finalPrice,
+                oldOfferPrice: finalOfferPrice,
+                newPrice: (printMode === 'poster' && finalOfferPrice) ? finalOfferPrice : finalPrice,
+                rowNumber: creatingFromUnmatched.rowNumber,
+            };
+
+            setExcelUploadResult(prev => {
+                if (!prev) return prev;
+                const nextUnmatched = prev.unmatched.filter((_, idx) => idx !== creatingFromUnmatched.unmatchedIdx);
+                const nextMatched = [...prev.matched, newMatchedEntry].sort(
+                    (a, b) => (a.rowNumber || 0) - (b.rowNumber || 0)
+                );
+                const nextOrderMap = new Map(nextMatched.map((m, idx) => [m.productId, idx]));
+                return {
+                    ...prev,
+                    matched: nextMatched,
+                    unmatched: nextUnmatched,
+                    orderMap: nextOrderMap,
+                };
+            });
+
+            setSelectedProductIds(prev => {
+                const next = new Set(prev);
+                if (printMode === 'sheet') {
+                    next.add(createdProduct.id);
+                } else {
+                    const limit = parseInt(posterLayout) || 6;
+                    if (next.size < limit) {
+                        next.add(createdProduct.id);
+                    }
+                }
+                return next;
+            });
+            if (printMode === 'sheet') {
+                setShowSelectedOnly(true);
+            }
+
+            setCreatingFromUnmatched(null);
+        } catch (error) {
+            console.error('Error creating product from unmatched Excel item:', error);
+            alert('Failed to create product. Please try again.');
+        } finally {
+            setCreatingProduct(false);
+        }
+    };
+
     const handleOpenEditModal = (e, product) => {
         if (!product || product.isPlaceholder) return;
         e.stopPropagation();
@@ -732,14 +931,7 @@ export default function PrintOffersPage() {
     };
 
     const handleEditImageUpload = (e) => {
-        const file = e.target.files[0];
-        if (file) {
-            const reader = new FileReader();
-            reader.onload = (event) => {
-                setEditImage(event.target.result);
-            };
-            reader.readAsDataURL(file);
-        }
+        readImageFileAsDataUrl(e.target.files?.[0], setEditImage);
     };
 
     const handleEditImageUrlChange = (e) => {
@@ -778,6 +970,12 @@ export default function PrintOffersPage() {
 
             setNormalProducts(prev => updateFn(prev));
             setProducts(prev => updateFn(prev));
+            setAllCatalogProducts(prev => updateFn(prev));
+            originalCatalogRef.current = {
+                products: updateFn(originalCatalogRef.current.products),
+                normalProducts: updateFn(originalCatalogRef.current.normalProducts),
+                allCatalogProducts: updateFn(originalCatalogRef.current.allCatalogProducts),
+            };
 
             if (saveToDb && editingProduct.id && !editingProduct.id.startsWith('placeholder')) {
                 const productRef = doc(db, "products", editingProduct.id);
@@ -842,6 +1040,12 @@ export default function PrintOffersPage() {
             // Remove deleted product from active lists and selection set
             setNormalProducts(prev => prev.filter(p => p.id !== editingProduct.id));
             setProducts(prev => prev.filter(p => p.id !== editingProduct.id));
+            setAllCatalogProducts(prev => prev.filter(p => p.id !== editingProduct.id));
+            originalCatalogRef.current = {
+                products: originalCatalogRef.current.products.filter(p => p.id !== editingProduct.id),
+                normalProducts: originalCatalogRef.current.normalProducts.filter(p => p.id !== editingProduct.id),
+                allCatalogProducts: originalCatalogRef.current.allCatalogProducts.filter(p => p.id !== editingProduct.id),
+            };
             setSelectedProductIds(prev => {
                 const next = new Set(prev);
                 next.delete(editingProduct.id);
@@ -1066,8 +1270,18 @@ export default function PrintOffersPage() {
                 });
                 normalProds.sort((a, b) => (a.name || '').localeCompare(b.name || ''));
 
+                const allNamedProducts = allProducts
+                    .filter(product => product.name && product.name.trim() !== '')
+                    .sort((a, b) => (a.name || '').localeCompare(b.name || ''));
+
                 setProducts(activeOffers);
                 setNormalProducts(normalProds);
+                setAllCatalogProducts(allNamedProducts);
+                originalCatalogRef.current = {
+                    products: activeOffers,
+                    normalProducts: normalProds,
+                    allCatalogProducts: allNamedProducts,
+                };
 
                 // Auto select first items for poster mode
                 if (activeOffers.length > 0) {
@@ -1119,6 +1333,28 @@ export default function PrintOffersPage() {
     const handleModeChange = (newMode) => {
         setPrintMode(newMode);
         setSearchTerm('');
+
+        if (excelUploadResult?.matched?.length > 0) {
+            const matchedIds = excelUploadResult.matched.map(m => m.productId);
+            applyExcelOverridesToCatalog(excelUploadResult.matched, newMode);
+            if (newMode === 'sheet') {
+                setSelectedProductIds(new Set(matchedIds));
+                setShowSelectedOnly(true);
+                return;
+            }
+            let targetLayout = posterLayout;
+            if (newMode === 'normal_poster') {
+                targetLayout = (posterLayout === '4' || posterLayout === '6' || posterLayout === '8' || posterLayout === '12') ? posterLayout : '6';
+                setPosterLayout(targetLayout);
+            } else if (newMode === 'poster') {
+                targetLayout = (posterLayout === '4' || posterLayout === '6' || posterLayout === '8' || posterLayout === '12' || posterLayout === '1' || posterLayout === '2_portrait' || posterLayout === '2_landscape' || posterLayout === '3_landscape') ? posterLayout : '6';
+                setPosterLayout(targetLayout);
+            }
+            const count = parseInt(targetLayout) || 6;
+            setSelectedProductIds(new Set(matchedIds.slice(0, count)));
+            return;
+        }
+
         if (newMode === 'sheet') {
             setShowSelectedOnly(true);
             return;
@@ -1140,10 +1376,187 @@ export default function PrintOffersPage() {
         }
     };
 
+    const applyExcelOverridesToCatalog = (matchedList, targetMode = printMode) => {
+        const priceMap = new Map(matchedList.map(m => [m.productId, m.newPrice]));
+        const base = originalCatalogRef.current;
+
+        const baseAll = base.allCatalogProducts.length > 0 ? base.allCatalogProducts : allCatalogProducts;
+        const baseNormal = base.normalProducts.length > 0 ? base.normalProducts : normalProducts;
+        const baseOffers = base.products.length > 0 ? base.products : products;
+
+        const applyPrice = (item) => {
+            if (!priceMap.has(item.id)) return item;
+            const newPrice = priceMap.get(item.id);
+            return targetMode === 'poster'
+                ? { ...item, price: newPrice, offerPrice: newPrice }
+                : { ...item, price: newPrice };
+        };
+
+        const updatedAll = baseAll.map(applyPrice);
+
+        const normalIds = new Set(baseNormal.map(p => p.id));
+        const extraMatchedForNormal = updatedAll.filter(p => priceMap.has(p.id) && !normalIds.has(p.id));
+        const updatedNormal = [...baseNormal.map(applyPrice), ...extraMatchedForNormal];
+
+        let updatedOffers = baseOffers.map(applyPrice);
+        if (targetMode === 'poster') {
+            const offerIds = new Set(baseOffers.map(p => p.id));
+            const extraMatchedForOffers = updatedAll.filter(p => priceMap.has(p.id) && !offerIds.has(p.id));
+            updatedOffers = [...updatedOffers, ...extraMatchedForOffers];
+        }
+
+        setAllCatalogProducts(updatedAll);
+        setNormalProducts(updatedNormal);
+        setProducts(updatedOffers);
+    };
+
+    const handleExcelPriceUpload = (e) => {
+        const file = e.target.files?.[0];
+        if (!file) return;
+
+        const reader = new FileReader();
+        reader.onload = (evt) => {
+            try {
+                const data = new Uint8Array(evt.target.result);
+                const wb = XLSX.read(data, { type: 'array' });
+                const wsname = wb.SheetNames[0];
+                if (!wsname) {
+                    alert('The uploaded workbook has no sheets.');
+                    return;
+                }
+                const ws = wb.Sheets[wsname];
+                const sheetRows = XLSX.utils.sheet_to_json(ws, { header: 1, defval: '' });
+                const { rows: parsedRows } = extractNamePriceRowsFromSheet(sheetRows);
+
+                if (parsedRows.length === 0) {
+                    alert('No Product Name and Price rows were found in the uploaded Excel sheet.');
+                    return;
+                }
+
+                const catalogSource = originalCatalogRef.current.allCatalogProducts.length > 0
+                    ? originalCatalogRef.current.allCatalogProducts
+                    : allCatalogProducts;
+
+                const result = matchExcelRowsToProducts(parsedRows, catalogSource);
+                const orderMap = new Map(result.matched.map((m, idx) => [m.productId, idx]));
+
+                if (result.matched.length > 0) {
+                    applyExcelOverridesToCatalog(result.matched, printMode);
+                    const matchedIds = result.matched.map(m => m.productId);
+                    if (printMode === 'sheet') {
+                        setSelectedProductIds(new Set(matchedIds));
+                        setShowSelectedOnly(true);
+                    } else {
+                        const limit = parseInt(posterLayout) || 6;
+                        setSelectedProductIds(new Set(matchedIds.slice(0, limit)));
+                    }
+                }
+
+                setExcelUploadResult({
+                    fileName: file.name,
+                    totalRows: result.totalRows,
+                    matched: result.matched,
+                    unmatched: result.unmatched,
+                    orderMap,
+                    savedToDb: false,
+                });
+                setShowExcelDetails(result.matched.length === 0 || result.unmatched.length > 0);
+            } catch (err) {
+                console.error('Error reading Excel file:', err);
+                alert('Failed to read the uploaded file. Please upload a valid .xlsx, .xls, or .csv file.');
+            } finally {
+                if (excelFileInputRef.current) {
+                    excelFileInputRef.current.value = '';
+                }
+            }
+        };
+        reader.readAsArrayBuffer(file);
+    };
+
+    const handleDownloadExcelSample = () => {
+        const sampleSource = (originalCatalogRef.current.allCatalogProducts.length > 0
+            ? originalCatalogRef.current.allCatalogProducts
+            : allCatalogProducts
+        ).slice(0, 3);
+
+        const sampleData = sampleSource.length > 0
+            ? sampleSource.map(p => ({
+                'Product Name': p.name,
+                'Price': p.offerPrice || p.price || 99,
+            }))
+            : [
+                { 'Product Name': 'SAMPLE PRODUCT 1', 'Price': 99 },
+                { 'Product Name': 'SAMPLE PRODUCT 2', 'Price': 149 },
+            ];
+
+        const ws = XLSX.utils.json_to_sheet(sampleData);
+        const wb = XLSX.utils.book_new();
+        XLSX.utils.book_append_sheet(wb, ws, 'Offer Prices');
+        XLSX.writeFile(wb, 'print_offers_sample.xlsx');
+    };
+
+    const handleClearExcelUpload = () => {
+        const base = originalCatalogRef.current;
+        if (base.allCatalogProducts.length > 0) {
+            setAllCatalogProducts(base.allCatalogProducts);
+            setNormalProducts(base.normalProducts);
+            setProducts(base.products);
+        }
+        setExcelUploadResult(null);
+        setShowExcelDetails(false);
+        if (excelFileInputRef.current) {
+            excelFileInputRef.current.value = '';
+        }
+    };
+
+    const handleSaveExcelPricesToDb = async () => {
+        if (!excelUploadResult || excelUploadResult.matched.length === 0) return;
+
+        const fieldLabel = printMode === 'poster' ? 'offer prices' : 'prices';
+        if (!confirm(`Save the uploaded ${fieldLabel} for ${excelUploadResult.matched.length} matched product(s) to the database?`)) {
+            return;
+        }
+
+        setSavingExcelToDb(true);
+        try {
+            const matchedList = excelUploadResult.matched;
+            const fieldToUpdate = printMode === 'poster' ? 'offerPrice' : 'price';
+
+            for (let i = 0; i < matchedList.length; i += 500) {
+                const chunk = matchedList.slice(i, i + 500);
+                const batch = writeBatch(db);
+                for (const item of chunk) {
+                    const productRef = doc(db, 'products', item.productId);
+                    batch.update(productRef, { [fieldToUpdate]: item.newPrice });
+                }
+                await batch.commit();
+            }
+
+            // Promote current updated lists to be the new baseline
+            originalCatalogRef.current = {
+                products,
+                normalProducts,
+                allCatalogProducts,
+            };
+            setExcelUploadResult(prev => (prev ? { ...prev, savedToDb: true } : prev));
+            alert(`Successfully saved new ${fieldLabel} for ${matchedList.length} product(s) to database!`);
+        } catch (err) {
+            console.error('Error saving Excel prices to database:', err);
+            alert('Failed to save prices to database. Please try again.');
+        } finally {
+            setSavingExcelToDb(false);
+        }
+    };
+
     // Auto update selection when layout changes
     const handlePosterLayoutChange = (newLayout) => {
         setPosterLayout(newLayout);
         const count = parseInt(newLayout);
+        if (excelUploadResult?.matched?.length > 0) {
+            const matchedIds = excelUploadResult.matched.slice(0, count).map(m => m.productId);
+            setSelectedProductIds(new Set(matchedIds));
+            return;
+        }
         const pool = printMode === 'normal_poster' ? normalProducts : products;
         if (pool.length > 0) {
             const nextIds = new Set(pool.slice(0, count).map(p => p.id));
@@ -1449,7 +1862,17 @@ export default function PrintOffersPage() {
         (p.brand || '').toLowerCase().includes(searchTerm.toLowerCase())
     );
 
-    const selectedProducts = currentPool.filter(p => selectedProductIds.has(p.id));
+    const sortByExcelOrder = (list) => {
+        const orderMap = excelUploadResult?.orderMap;
+        if (!orderMap || orderMap.size === 0) return list;
+        return [...list].sort((a, b) => {
+            const idxA = orderMap.has(a.id) ? orderMap.get(a.id) : Number.MAX_SAFE_INTEGER;
+            const idxB = orderMap.has(b.id) ? orderMap.get(b.id) : Number.MAX_SAFE_INTEGER;
+            return idxA - idxB;
+        });
+    };
+
+    const selectedProducts = sortByExcelOrder(currentPool.filter(p => selectedProductIds.has(p.id)));
     const paddedProducts = [...selectedProducts];
     const totalRequired = parseInt(posterLayout);
     while (paddedProducts.length < totalRequired) {
@@ -1481,9 +1904,11 @@ export default function PrintOffersPage() {
 
     const sheetPool = normalProducts.length > 0 ? normalProducts : products;
     const sheetHasSelection = selectedProductIds.size > 0;
-    const sheetSourcePool = (showSelectedOnly || sheetHasSelection)
-        ? sheetPool.filter(p => selectedProductIds.has(p.id))
-        : sheetPool;
+    const sheetSourcePool = sortByExcelOrder(
+        (showSelectedOnly || sheetHasSelection)
+            ? sheetPool.filter(p => selectedProductIds.has(p.id))
+            : sheetPool
+    );
     const sheetPagesCount = sheetSourcePool.length > 0 
         ? Math.ceil(sheetSourcePool.length / calculatedSheetItemsPerPage) 
         : 0;
@@ -1612,6 +2037,193 @@ export default function PrintOffersPage() {
                             <span>✨</span> Normal Price Poster (A4)
                         </button>
                     </div>
+                </div>
+
+                {/* Excel Upload Bar (Product Name & Price Matching) */}
+                <div className="bg-white rounded-2xl border border-emerald-200 shadow-xs p-3.5 sm:p-4 space-y-3">
+                    <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-3">
+                        <div className="flex items-start sm:items-center gap-3">
+                            <div className="w-9 h-9 rounded-xl bg-emerald-50 border border-emerald-200 text-emerald-700 flex items-center justify-center shrink-0">
+                                <FaFileExcel className="w-4 h-4" />
+                            </div>
+                            <div>
+                                <h2 className="text-sm font-extrabold text-gray-900">
+                                    Upload Excel Price List (Product Name &amp; Price)
+                                </h2>
+                                <p className="text-xs text-gray-500">
+                                    Upload a 2-column spreadsheet (.xlsx, .xls, .csv) with Product Name and Price to match existing products and display them with the new uploaded price.
+                                </p>
+                            </div>
+                        </div>
+
+                        <div className="flex flex-wrap items-center gap-2 shrink-0">
+                            <button
+                                type="button"
+                                onClick={handleDownloadExcelSample}
+                                className="bg-gray-50 hover:bg-gray-100 text-gray-700 border border-gray-300 px-3 py-2 rounded-xl font-bold text-xs transition flex items-center gap-1.5 cursor-pointer"
+                                title="Download sample 2-column Excel file"
+                            >
+                                <FaDownload className="w-3 h-3 text-gray-500" /> Sample Excel
+                            </button>
+
+                            <input
+                                ref={excelFileInputRef}
+                                type="file"
+                                accept=".xlsx, .xls, .csv"
+                                onChange={handleExcelPriceUpload}
+                                className="hidden"
+                                id="print-offer-excel-upload"
+                            />
+                            <label
+                                htmlFor="print-offer-excel-upload"
+                                className="bg-emerald-600 hover:bg-emerald-700 text-white px-4 py-2 rounded-xl font-extrabold text-xs shadow-sm transition flex items-center gap-1.5 cursor-pointer"
+                            >
+                                <FaUpload className="w-3 h-3" /> {excelUploadResult ? 'Upload Another Excel' : 'Upload Excel Sheet'}
+                            </label>
+
+                            {excelUploadResult && (
+                                <button
+                                    type="button"
+                                    onClick={handleClearExcelUpload}
+                                    className="bg-red-50 hover:bg-red-100 text-red-600 border border-red-200 px-3 py-2 rounded-xl font-bold text-xs transition flex items-center gap-1.5 cursor-pointer"
+                                    title="Clear uploaded Excel and restore original prices"
+                                >
+                                    <FaUndo className="w-3 h-3" /> Reset Prices
+                                </button>
+                            )}
+                        </div>
+                    </div>
+
+                    {excelUploadResult && (
+                        <div className="pt-3 border-t border-gray-150 space-y-3">
+                            <div className="flex flex-col md:flex-row md:items-center justify-between gap-2.5 bg-emerald-50/70 border border-emerald-200 rounded-xl p-3">
+                                <div className="flex flex-wrap items-center gap-2 text-xs">
+                                    <span className="font-extrabold text-gray-800 truncate max-w-[220px]" title={excelUploadResult.fileName}>
+                                        📄 {excelUploadResult.fileName}
+                                    </span>
+                                    <span className="px-2.5 py-0.5 rounded-full font-extrabold bg-emerald-600 text-white flex items-center gap-1">
+                                        <FaCheckCircle className="w-3 h-3" /> {excelUploadResult.matched.length} Matched
+                                    </span>
+                                    {excelUploadResult.unmatched.length > 0 && (
+                                        <span className="px-2.5 py-0.5 rounded-full font-extrabold bg-amber-100 text-amber-800 border border-amber-300 flex items-center gap-1">
+                                            <FaExclamationTriangle className="w-3 h-3" /> {excelUploadResult.unmatched.length} Not Matched
+                                        </span>
+                                    )}
+                                    {excelUploadResult.savedToDb && (
+                                        <span className="px-2.5 py-0.5 rounded-full font-bold bg-blue-100 text-blue-800 border border-blue-200">
+                                            Saved to Database
+                                        </span>
+                                    )}
+                                </div>
+
+                                <div className="flex flex-wrap items-center gap-2">
+                                    {printMode !== 'sheet' && excelUploadResult.matched.length > (parseInt(posterLayout) || 0) && (
+                                        <button
+                                            type="button"
+                                            onClick={() => handleModeChange('sheet')}
+                                            className="bg-indigo-600 hover:bg-indigo-700 text-white px-3 py-1.5 rounded-lg font-bold text-xs transition cursor-pointer"
+                                        >
+                                            Open All {excelUploadResult.matched.length} in Tag Sheet
+                                        </button>
+                                    )}
+                                    {excelUploadResult.matched.length > 0 && !excelUploadResult.savedToDb && (
+                                        <button
+                                            type="button"
+                                            onClick={handleSaveExcelPricesToDb}
+                                            disabled={savingExcelToDb}
+                                            className="bg-blue-600 hover:bg-blue-700 text-white px-3 py-1.5 rounded-lg font-bold text-xs transition flex items-center gap-1.5 cursor-pointer disabled:opacity-50"
+                                        >
+                                            <FaSave className="w-3 h-3" /> {savingExcelToDb ? 'Saving...' : 'Save New Prices to DB'}
+                                        </button>
+                                    )}
+                                    <button
+                                        type="button"
+                                        onClick={() => setShowExcelDetails(prev => !prev)}
+                                        className="bg-white hover:bg-gray-50 text-gray-700 border border-gray-300 px-3 py-1.5 rounded-lg font-bold text-xs transition cursor-pointer"
+                                    >
+                                        {showExcelDetails ? 'Hide Match Details' : 'View Match Details'}
+                                    </button>
+                                </div>
+                            </div>
+
+                            {showExcelDetails && (
+                                <div className="grid grid-cols-1 lg:grid-cols-2 gap-3">
+                                    {/* Matched Products Preview */}
+                                    <div className="border border-gray-200 rounded-xl overflow-hidden bg-white">
+                                        <div className="px-3 py-2 bg-emerald-50 border-b border-emerald-100 text-xs font-extrabold text-emerald-900 flex justify-between items-center">
+                                            <span>Matched Products ({excelUploadResult.matched.length})</span>
+                                            <span className="text-[10px] font-bold text-emerald-700">Displayed with uploaded price</span>
+                                        </div>
+                                        {excelUploadResult.matched.length === 0 ? (
+                                            <p className="p-3 text-xs text-gray-500">No existing products matched the uploaded names.</p>
+                                        ) : (
+                                            <div className="max-h-48 overflow-y-auto divide-y divide-gray-100">
+                                                {excelUploadResult.matched.map((item) => {
+                                                    const previousPrice = printMode === 'poster'
+                                                        ? (item.oldOfferPrice ?? item.oldPrice)
+                                                        : item.oldPrice;
+                                                    return (
+                                                        <div key={item.productId} className="px-3 py-2 flex items-center justify-between gap-2 text-xs">
+                                                            <div className="min-w-0">
+                                                                <p className="font-bold text-gray-900 truncate">{item.productName}</p>
+                                                                {item.excelName.trim().toLowerCase() !== item.productName.trim().toLowerCase() && (
+                                                                    <p className="text-[10px] text-gray-400 truncate">Excel: {item.excelName}</p>
+                                                                )}
+                                                            </div>
+                                                            <div className="flex items-center gap-2 shrink-0">
+                                                                <span className="text-gray-400 line-through">₹{Number(previousPrice || 0).toFixed(2)}</span>
+                                                                <span className="font-extrabold text-emerald-700 bg-emerald-50 px-2 py-0.5 rounded">
+                                                                    ₹{Number(item.newPrice).toFixed(2)}
+                                                                </span>
+                                                            </div>
+                                                        </div>
+                                                    );
+                                                })}
+                                            </div>
+                                        )}
+                                    </div>
+
+                                    {/* Unmatched Rows */}
+                                    <div className="border border-gray-200 rounded-xl overflow-hidden bg-white">
+                                        <div className="px-3 py-2 bg-amber-50 border-b border-amber-100 text-xs font-extrabold text-amber-900 flex justify-between items-center">
+                                            <span>Unmatched / Skipped Rows ({excelUploadResult.unmatched.length})</span>
+                                            <span className="text-[10px] font-bold text-amber-700">Click an item to create product</span>
+                                        </div>
+                                        {excelUploadResult.unmatched.length === 0 ? (
+                                            <p className="p-3 text-xs text-emerald-700 font-semibold">All rows matched existing catalog products!</p>
+                                        ) : (
+                                            <div className="max-h-48 overflow-y-auto divide-y divide-gray-100">
+                                                {excelUploadResult.unmatched.map((item, idx) => (
+                                                    <button
+                                                        type="button"
+                                                        key={`${item.rowNumber}-${idx}`}
+                                                        onClick={() => handleOpenCreateFromUnmatched(item, idx)}
+                                                        className="w-full text-left px-3 py-2 flex items-center justify-between gap-2 text-xs hover:bg-amber-50/70 transition cursor-pointer group"
+                                                        title="Click to create a new product with this name and price"
+                                                    >
+                                                        <div className="min-w-0">
+                                                            <p className="font-bold text-gray-800 group-hover:text-amber-900 truncate">
+                                                                Row {item.rowNumber}: {item.excelName}
+                                                            </p>
+                                                            <p className="text-[10px] text-amber-700">{item.reason}</p>
+                                                        </div>
+                                                        <div className="flex items-center gap-2 shrink-0">
+                                                            <span className="text-gray-700 font-extrabold">
+                                                                {item.price !== null ? `₹${Number(item.price).toFixed(2)}` : String(item.rawPrice || '-')}
+                                                            </span>
+                                                            <span className="inline-flex items-center gap-1 px-2 py-1 rounded-lg bg-amber-600 group-hover:bg-amber-700 text-white text-[10px] font-extrabold shadow-2xs transition">
+                                                                <FaPlus className="w-2.5 h-2.5" /> Create
+                                                            </span>
+                                                        </div>
+                                                    </button>
+                                                ))}
+                                            </div>
+                                        )}
+                                    </div>
+                                </div>
+                            )}
+                        </div>
+                    )}
                 </div>
 
                 {/* Configurations Panel depending on Mode */}
@@ -1777,8 +2389,34 @@ export default function PrintOffersPage() {
                                         onChange={(e) => setShowBadges(e.target.checked)}
                                         className="w-4 h-4 text-primary rounded accent-primary cursor-pointer"
                                     />
-                                    <span>Show Badges</span>
+                                    <span>Show % OFF Badge</span>
                                 </label>
+
+                                {/* Show / Hide MRP Toggle */}
+                                <div className="inline-flex items-center bg-gray-100 p-0.5 rounded-xl border border-gray-250 select-none">
+                                    <button
+                                        type="button"
+                                        onClick={() => setShowMrp(true)}
+                                        className={`px-2.5 py-1 rounded-lg text-xs font-bold transition cursor-pointer ${
+                                            showMrp
+                                                ? 'bg-emerald-600 text-white shadow-xs'
+                                                : 'text-gray-600 hover:text-gray-900'
+                                        }`}
+                                    >
+                                        Show MRP
+                                    </button>
+                                    <button
+                                        type="button"
+                                        onClick={() => setShowMrp(false)}
+                                        className={`px-2.5 py-1 rounded-lg text-xs font-bold transition cursor-pointer ${
+                                            !showMrp
+                                                ? 'bg-red-600 text-white shadow-xs'
+                                                : 'text-gray-600 hover:text-gray-900'
+                                        }`}
+                                    >
+                                        Hide MRP
+                                    </button>
+                                </div>
 
                                 {/* Tag Logo Customizer */}
                                 <div className="flex items-center gap-1.5">
@@ -2118,18 +2756,44 @@ export default function PrintOffersPage() {
                                 </div>
                             </div>
 
-                            {/* Product Images Toggle */}
+                            {/* Product Images & MRP Display Toggles */}
                             <div className="space-y-2">
-                                <label className="block text-xs font-extrabold uppercase text-gray-500 tracking-wider">Product Images</label>
-                                <label className="flex items-center gap-2 font-bold text-xs text-gray-700 bg-gray-50 border border-gray-300 px-3 py-2 rounded-lg cursor-pointer hover:bg-gray-100 transition-colors h-[38px] shadow-sm">
-                                    <input
-                                        type="checkbox"
-                                        checked={showProductImages}
-                                        onChange={(e) => setShowProductImages(e.target.checked)}
-                                        className={`w-4 h-4 rounded cursor-pointer ${printMode === 'normal_poster' ? 'text-emerald-600 focus:ring-emerald-600 accent-emerald-600' : 'text-indigo-650 focus:ring-indigo-650 accent-indigo-650'}`}
-                                    />
-                                    <span>Print Product Images</span>
-                                </label>
+                                <label className="block text-xs font-extrabold uppercase text-gray-500 tracking-wider">Product Images &amp; MRP</label>
+                                <div className="space-y-2">
+                                    <label className="flex items-center gap-2 font-bold text-xs text-gray-700 bg-gray-50 border border-gray-300 px-3 py-2 rounded-lg cursor-pointer hover:bg-gray-100 transition-colors h-[38px] shadow-sm">
+                                        <input
+                                            type="checkbox"
+                                            checked={showProductImages}
+                                            onChange={(e) => setShowProductImages(e.target.checked)}
+                                            className={`w-4 h-4 rounded cursor-pointer ${printMode === 'normal_poster' ? 'text-emerald-600 focus:ring-emerald-600 accent-emerald-600' : 'text-indigo-650 focus:ring-indigo-650 accent-indigo-650'}`}
+                                        />
+                                        <span>Print Product Images</span>
+                                    </label>
+                                    <div className="grid grid-cols-2 gap-1 bg-gray-100 p-1 rounded-lg border border-gray-200">
+                                        <button
+                                            type="button"
+                                            onClick={() => setShowMrp(true)}
+                                            className={`py-1.5 px-2 text-xs font-bold rounded-md transition cursor-pointer ${
+                                                showMrp
+                                                    ? 'bg-emerald-600 text-white shadow-sm'
+                                                    : 'text-gray-700 hover:text-gray-900 hover:bg-gray-200'
+                                            }`}
+                                        >
+                                            Show MRP
+                                        </button>
+                                        <button
+                                            type="button"
+                                            onClick={() => setShowMrp(false)}
+                                            className={`py-1.5 px-2 text-xs font-bold rounded-md transition cursor-pointer ${
+                                                !showMrp
+                                                    ? 'bg-red-600 text-white shadow-sm'
+                                                    : 'text-gray-700 hover:text-gray-900 hover:bg-gray-200'
+                                            }`}
+                                        >
+                                            Hide MRP
+                                        </button>
+                                    </div>
+                                </div>
                             </div>
 
                             {/* Banner Option Selection (Two-Way Option) */}
@@ -2901,7 +3565,7 @@ export default function PrintOffersPage() {
                                                     }}
                                                 >
                                                     {/* MRP Badge */}
-                                                    {mrpVal > 0 && mrpVal > sellingPrice ? (
+                                                    {showMrp && mrpVal > 0 && mrpVal > sellingPrice ? (
                                                         <div 
                                                             className="bg-[#ffff00] text-black border-none font-extrabold uppercase px-2 py-0.5 tracking-wide line-through whitespace-nowrap pointer-events-auto shrink-0"
                                                             style={{ 
@@ -3118,9 +3782,11 @@ export default function PrintOffersPage() {
                             const hasSelection = selectedProductIds.size > 0;
                             // When showSelectedOnly is true (default when tags selected), render selected tags
                             // CRUCIAL: Do NOT filter sheet by searchTerm! searchTerm only filters the Tag Picker tray.
-                            const sourcePool = (showSelectedOnly || hasSelection)
-                                ? pool.filter(p => selectedProductIds.has(p.id))
-                                : pool;
+                            const sourcePool = sortByExcelOrder(
+                                (showSelectedOnly || hasSelection)
+                                    ? pool.filter(p => selectedProductIds.has(p.id))
+                                    : pool
+                            );
 
                             const sheetProducts = [...sourcePool];
                             const remainder = sheetProducts.length % itemsPerPage;
@@ -3313,11 +3979,15 @@ export default function PrintOffersPage() {
                                                                                     alt="BIG SAVE Smile Logo"
                                                                                     style={getSheetLogoStyle(layout, showProductImages)}
                                                                                 />
-                                                                                {showBadges && mrpVal > 0 && (
+                                                                                {((showMrp && mrpVal > 0) || (showBadges && discountPercent > 0)) && (
                                                                                     <div className="mt-0.5 text-xs font-black text-black uppercase tracking-tight flex items-center justify-center gap-1.5">
-                                                                                        <span>MRP </span>
-                                                                                        <span className="line-through decoration-red-600 decoration-2">₹{mrpVal.toFixed(2)}</span>
-                                                                                        {discountPercent > 0 && (
+                                                                                        {showMrp && mrpVal > 0 && (
+                                                                                            <>
+                                                                                                <span>MRP </span>
+                                                                                                <span className="line-through decoration-red-600 decoration-2">₹{mrpVal.toFixed(2)}</span>
+                                                                                            </>
+                                                                                        )}
+                                                                                        {showBadges && discountPercent > 0 && (
                                                                                             <span className="text-red-600 font-black">{discountPercent}% OFF</span>
                                                                                         )}
                                                                                     </div>
@@ -3355,11 +4025,15 @@ export default function PrintOffersPage() {
                                                                                     alt="BIG SAVE Smile Logo"
                                                                                     style={getSheetLogoStyle(layout, showProductImages)}
                                                                                 />
-                                                                                {showBadges && mrpVal > 0 && (
+                                                                                {((showMrp && mrpVal > 0) || (showBadges && discountPercent > 0)) && (
                                                                                     <div className="mt-0.5 text-[10px] font-black text-black uppercase tracking-tight flex items-center justify-center gap-1">
-                                                                                        <span>MRP </span>
-                                                                                        <span className="line-through decoration-red-600 decoration-1.5">₹{mrpVal.toFixed(2)}</span>
-                                                                                        {discountPercent > 0 && (
+                                                                                        {showMrp && mrpVal > 0 && (
+                                                                                            <>
+                                                                                                <span>MRP </span>
+                                                                                                <span className="line-through decoration-red-600 decoration-1.5">₹{mrpVal.toFixed(2)}</span>
+                                                                                            </>
+                                                                                        )}
+                                                                                        {showBadges && discountPercent > 0 && (
                                                                                             <span className="text-red-600 font-black">{discountPercent}% OFF</span>
                                                                                         )}
                                                                                     </div>
@@ -3754,6 +4428,231 @@ export default function PrintOffersPage() {
                             </button>
                         </div>
                     </div>
+                </div>
+            )}
+
+            {/* Create New Product from Unmatched Excel Item Modal */}
+            {creatingFromUnmatched && (
+                <div className="fixed inset-0 bg-black/60 backdrop-blur-xs z-[100] flex items-center justify-center p-3 sm:p-4 animate-fadeIn print:hidden">
+                    <form
+                        onSubmit={handleCreateProductFromUnmatched}
+                        className="bg-white rounded-2xl max-w-lg w-full p-4 sm:p-6 shadow-2xl border border-gray-200 space-y-4 animate-scaleUp"
+                    >
+                        <div className="flex justify-between items-start border-b border-gray-150 pb-3">
+                            <div className="flex items-center gap-3">
+                                <div className="w-10 h-10 rounded-xl bg-amber-50 border border-amber-200 flex items-center justify-center text-amber-700 shrink-0">
+                                    <FaPlus className="w-4 h-4" />
+                                </div>
+                                <div>
+                                    <h3 className="text-base font-extrabold text-gray-900 leading-tight">
+                                        Create New Product
+                                    </h3>
+                                    <p className="text-xs text-amber-700 font-bold mt-0.5">
+                                        From Excel Row {creatingFromUnmatched.rowNumber} — saves to catalog &amp; displays in print view
+                                    </p>
+                                </div>
+                            </div>
+                            <button
+                                type="button"
+                                onClick={() => setCreatingFromUnmatched(null)}
+                                className="text-gray-400 hover:text-gray-600 p-1 rounded-lg transition cursor-pointer"
+                            >
+                                <FaTimes className="w-4 h-4" />
+                            </button>
+                        </div>
+
+                        <div className="space-y-3.5 max-h-[65vh] overflow-y-auto pr-1">
+                            <div>
+                                <label className="block text-xs font-extrabold uppercase text-gray-600 mb-1">
+                                    Product Name <span className="text-red-500">*</span>
+                                </label>
+                                <input
+                                    type="text"
+                                    required
+                                    value={newProdName}
+                                    onChange={(e) => setNewProdName(e.target.value)}
+                                    placeholder="Enter product name..."
+                                    className="w-full bg-gray-50 border border-gray-300 rounded-xl p-2.5 text-xs font-bold text-gray-900 focus:outline-none focus:border-emerald-500 focus:bg-white"
+                                />
+                            </div>
+
+                            <div className="grid grid-cols-2 sm:grid-cols-3 gap-3">
+                                <div>
+                                    <label className="block text-xs font-extrabold uppercase text-gray-600 mb-1">
+                                        Price (₹) <span className="text-red-500">*</span>
+                                    </label>
+                                    <input
+                                        type="number"
+                                        step="0.01"
+                                        required={printMode !== 'poster'}
+                                        value={newProdPrice}
+                                        onChange={(e) => setNewProdPrice(e.target.value)}
+                                        placeholder="e.g. 99"
+                                        className="w-full bg-gray-50 border border-gray-300 rounded-xl p-2.5 text-sm font-bold text-emerald-700 focus:outline-none focus:border-emerald-500 focus:bg-white"
+                                    />
+                                </div>
+                                <div>
+                                    <label className="block text-xs font-extrabold uppercase text-gray-600 mb-1">
+                                        MRP (₹)
+                                    </label>
+                                    <input
+                                        type="number"
+                                        step="0.01"
+                                        value={newProdMrp}
+                                        onChange={(e) => setNewProdMrp(e.target.value)}
+                                        placeholder="Optional"
+                                        className="w-full bg-gray-50 border border-gray-300 rounded-xl p-2.5 text-sm font-bold text-gray-900 focus:outline-none focus:border-emerald-500 focus:bg-white"
+                                    />
+                                </div>
+                                <div className="col-span-2 sm:col-span-1">
+                                    <label className="block text-xs font-extrabold uppercase text-gray-600 mb-1">
+                                        Offer Price (₹)
+                                    </label>
+                                    <input
+                                        type="number"
+                                        step="0.01"
+                                        value={newProdOfferPrice}
+                                        onChange={(e) => setNewProdOfferPrice(e.target.value)}
+                                        placeholder="Optional"
+                                        className="w-full bg-gray-50 border border-gray-300 rounded-xl p-2.5 text-sm font-bold text-indigo-700 focus:outline-none focus:border-emerald-500 focus:bg-white"
+                                    />
+                                </div>
+                            </div>
+
+                            <div className="grid grid-cols-3 gap-3">
+                                <div>
+                                    <label className="block text-xs font-extrabold uppercase text-gray-600 mb-1">Unit</label>
+                                    <input
+                                        type="text"
+                                        value={newProdUnit}
+                                        onChange={(e) => setNewProdUnit(e.target.value)}
+                                        placeholder="e.g. 1 KG"
+                                        className="w-full bg-gray-50 border border-gray-300 rounded-xl p-2.5 text-xs font-bold text-gray-900 focus:outline-none focus:border-emerald-500 focus:bg-white"
+                                    />
+                                </div>
+                                <div>
+                                    <label className="block text-xs font-extrabold uppercase text-gray-600 mb-1">Stock</label>
+                                    <input
+                                        type="number"
+                                        value={newProdStock}
+                                        onChange={(e) => setNewProdStock(e.target.value)}
+                                        placeholder="0"
+                                        className="w-full bg-gray-50 border border-gray-300 rounded-xl p-2.5 text-xs font-bold text-gray-900 focus:outline-none focus:border-emerald-500 focus:bg-white"
+                                    />
+                                </div>
+                                <div>
+                                    <label className="block text-xs font-extrabold uppercase text-gray-600 mb-1">Brand</label>
+                                    <input
+                                        type="text"
+                                        value={newProdBrand}
+                                        onChange={(e) => setNewProdBrand(e.target.value)}
+                                        placeholder="Optional"
+                                        className="w-full bg-gray-50 border border-gray-300 rounded-xl p-2.5 text-xs font-bold text-gray-900 focus:outline-none focus:border-emerald-500 focus:bg-white"
+                                    />
+                                </div>
+                            </div>
+
+                            {/* Categories */}
+                            {categories && categories.length > 0 && (
+                                <div>
+                                    <label className="block text-xs font-extrabold uppercase text-gray-600 mb-1.5">
+                                        Categories (Optional)
+                                    </label>
+                                    <div className="flex flex-wrap gap-1.5 max-h-24 overflow-y-auto p-2 bg-gray-50 border border-gray-200 rounded-xl">
+                                        {categories.map((cat) => {
+                                            const catVal = cat.value || cat.name;
+                                            const selected = newProdCategories.includes(catVal);
+                                            return (
+                                                <button
+                                                    type="button"
+                                                    key={cat.id || catVal}
+                                                    onClick={() => toggleNewProdCategory(catVal)}
+                                                    className={`px-2.5 py-1 rounded-lg text-[11px] font-bold border transition cursor-pointer ${
+                                                        selected
+                                                            ? 'bg-emerald-600 text-white border-emerald-600'
+                                                            : 'bg-white text-gray-700 border-gray-300 hover:bg-gray-100'
+                                                    }`}
+                                                >
+                                                    {cat.name || catVal}
+                                                </button>
+                                            );
+                                        })}
+                                    </div>
+                                </div>
+                            )}
+
+                            {/* Product Image */}
+                            <div className="bg-gray-50 border border-gray-200 rounded-xl p-3 space-y-2">
+                                <div className="flex items-center justify-between">
+                                    <label className="block text-[11px] font-extrabold uppercase text-gray-600 tracking-wider">Product Image (Optional)</label>
+                                    {newProdImage && (
+                                        <button
+                                            type="button"
+                                            onClick={() => setNewProdImage('')}
+                                            className="text-[10px] text-red-600 hover:text-red-800 font-bold flex items-center gap-1 cursor-pointer"
+                                        >
+                                            <FaTrash className="w-2.5 h-2.5" /> Clear
+                                        </button>
+                                    )}
+                                </div>
+                                <div className="flex items-center gap-3">
+                                    <div className="w-14 h-14 rounded-xl bg-white border border-gray-300 overflow-hidden flex-shrink-0 flex items-center justify-center">
+                                        <img src={getProxiedImageUrl(newProdImage)} alt="" className="w-full h-full object-contain p-1" />
+                                    </div>
+                                    <div className="flex-1 space-y-1.5 min-w-0">
+                                        <input
+                                            type="file"
+                                            accept="image/*"
+                                            onChange={(e) => readImageFileAsDataUrl(e.target.files?.[0], setNewProdImage)}
+                                            className="hidden"
+                                            id="create-unmatched-image-input"
+                                        />
+                                        <label
+                                            htmlFor="create-unmatched-image-input"
+                                            className="w-full bg-indigo-50 border border-indigo-200 hover:bg-indigo-100 text-indigo-700 py-1.5 px-3 rounded-lg font-bold text-xs text-center cursor-pointer transition flex items-center justify-center gap-1.5"
+                                        >
+                                            <FaImage className="text-xs" /> Upload Image
+                                        </label>
+                                        <input
+                                            type="text"
+                                            value={newProdImage}
+                                            onChange={(e) => setNewProdImage(getDirectDriveLink(e.target.value))}
+                                            placeholder="Or paste Google Drive / Image URL"
+                                            className="w-full bg-white border border-gray-300 rounded-lg px-2.5 py-1 text-xs font-medium text-gray-800 placeholder-gray-400 focus:outline-none focus:border-emerald-500"
+                                        />
+                                    </div>
+                                </div>
+                            </div>
+
+                            <div>
+                                <label className="block text-xs font-extrabold uppercase text-gray-600 mb-1">Description (Optional)</label>
+                                <textarea
+                                    rows={2}
+                                    value={newProdDescription}
+                                    onChange={(e) => setNewProdDescription(e.target.value)}
+                                    placeholder="Optional product description..."
+                                    className="w-full bg-gray-50 border border-gray-300 rounded-xl p-2 text-xs font-medium text-gray-900 resize-none focus:outline-none focus:border-emerald-500 focus:bg-white"
+                                />
+                            </div>
+                        </div>
+
+                        <div className="flex justify-end gap-2 pt-2 border-t border-gray-150">
+                            <button
+                                type="button"
+                                onClick={() => setCreatingFromUnmatched(null)}
+                                className="px-4 py-2 bg-gray-100 hover:bg-gray-200 text-gray-700 rounded-xl font-bold text-xs transition cursor-pointer"
+                            >
+                                Cancel
+                            </button>
+                            <button
+                                type="submit"
+                                disabled={creatingProduct}
+                                className="px-5 py-2 bg-emerald-600 hover:bg-emerald-700 text-white rounded-xl font-extrabold text-xs shadow-md transition cursor-pointer disabled:opacity-50 flex items-center gap-1.5"
+                            >
+                                <FaPlus className="w-3 h-3" /> {creatingProduct ? 'Creating...' : 'Create & Display Product'}
+                            </button>
+                        </div>
+                    </form>
                 </div>
             )}
 
