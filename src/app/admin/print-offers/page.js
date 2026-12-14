@@ -17,11 +17,41 @@ const getProxiedImageUrl = (url) => {
     }
     const origin = typeof window !== 'undefined' ? window.location.origin : '';
     return `${origin}/api/proxy-image?url=${encodeURIComponent(directLink)}`;
-};const getDynamicTitleStyle = (name, layout = 'landscape') => {
+};
+
+const SHEET_LAYOUT_OPTIONS = [
+    { id: 'portrait_12', title: '3x4 Portrait', subtitle: '12 Tags (Standard)', itemsPerPage: 12, cols: 3, rows: 4, gridColsClass: 'grid-cols-3', footerLabel: '3×4 Grid (12 Tags)', isLandscape: false, isHorizontalTag: false },
+    { id: 'portrait', title: '3x5 Portrait', subtitle: '15 Tags', itemsPerPage: 15, cols: 3, rows: 5, gridColsClass: 'grid-cols-3', footerLabel: '3×5 Grid (15 Tags)', isLandscape: false, isHorizontalTag: false },
+    { id: 'landscape_1', title: '1x1 Landscape', subtitle: '1 Single Tag', itemsPerPage: 1, cols: 1, rows: 1, gridColsClass: 'grid-cols-1', footerLabel: '1×1 Grid (1 Single Tag)', isLandscape: true, isHorizontalTag: true },
+    { id: 'landscape_2', title: '2x1 Landscape', subtitle: '2 Large Tags', itemsPerPage: 2, cols: 2, rows: 1, gridColsClass: 'grid-cols-2', footerLabel: '2×1 Grid (2 Tags)', isLandscape: true, isHorizontalTag: false },
+    { id: 'landscape_3', title: '1x3 Landscape', subtitle: '3 Strip Tags', itemsPerPage: 3, cols: 1, rows: 3, gridColsClass: 'grid-cols-1', footerLabel: '1×3 Grid (3 Tags)', isLandscape: true, isHorizontalTag: true },
+    { id: 'landscape_4', title: '2x2 Landscape', subtitle: '4 Heavy Tags', itemsPerPage: 4, cols: 2, rows: 2, gridColsClass: 'grid-cols-2', footerLabel: '2×2 Grid (4 Tags)', isLandscape: true, isHorizontalTag: true },
+    { id: 'landscape_6', title: '3x2 Landscape', subtitle: '6 Large Tags', itemsPerPage: 6, cols: 3, rows: 2, gridColsClass: 'grid-cols-3', footerLabel: '3×2 Grid (6 Tags)', isLandscape: true, isHorizontalTag: false },
+    { id: 'landscape_12', title: '4x3 Landscape', subtitle: '12 Tags', itemsPerPage: 12, cols: 4, rows: 3, gridColsClass: 'grid-cols-4', footerLabel: '4×3 Grid (12 Tags)', isLandscape: true, isHorizontalTag: false },
+    { id: 'landscape', title: '4x4 Landscape', subtitle: '16 Tags', itemsPerPage: 16, cols: 4, rows: 4, gridColsClass: 'grid-cols-4', footerLabel: '4×4 Grid (16 Tags)', isLandscape: true, isHorizontalTag: false },
+];
+
+const SHEET_LAYOUT_MAP = Object.fromEntries(SHEET_LAYOUT_OPTIONS.map((opt) => [opt.id, opt]));
+
+const getSheetLayoutConfig = (layout = 'portrait_12') => SHEET_LAYOUT_MAP[layout] || SHEET_LAYOUT_MAP.landscape;
+
+const getDynamicTitleStyle = (name, layout = 'landscape') => {
     const len = (name || '').length;
     let fontSize = '16px';
 
-    if (layout === 'landscape_3') {
+    if (layout === 'landscape_1') {
+        if (len <= 10) fontSize = '64px';
+        else if (len <= 16) fontSize = '54px';
+        else if (len <= 24) fontSize = '44px';
+        else if (len <= 34) fontSize = '36px';
+        else fontSize = '28px';
+    } else if (layout === 'landscape_2') {
+        if (len <= 10) fontSize = '42px';
+        else if (len <= 16) fontSize = '35px';
+        else if (len <= 24) fontSize = '29px';
+        else if (len <= 34) fontSize = '24px';
+        else fontSize = '20px';
+    } else if (layout === 'landscape_3') {
         if (len <= 10) fontSize = '40px';
         else if (len <= 16) fontSize = '34px';
         else if (len <= 24) fontSize = '28px';
@@ -84,7 +114,17 @@ const getDynamicPriceStyle = (price, layout = 'landscape') => {
     const len = text.length;
     let fontSize = '24px';
 
-    if (layout === 'landscape_3') {
+    if (layout === 'landscape_1') {
+        if (len <= 6) fontSize = '90px';
+        else if (len <= 8) fontSize = '72px';
+        else if (len <= 10) fontSize = '58px';
+        else fontSize = '48px';
+    } else if (layout === 'landscape_2') {
+        if (len <= 6) fontSize = '66px';
+        else if (len <= 8) fontSize = '56px';
+        else if (len <= 10) fontSize = '46px';
+        else fontSize = '38px';
+    } else if (layout === 'landscape_3') {
         if (len <= 6) fontSize = '58px';
         else if (len <= 8) fontSize = '50px';
         else if (len <= 10) fontSize = '42px';
@@ -140,7 +180,11 @@ const getDynamicPriceStyle = (price, layout = 'landscape') => {
 
 const getDynamicUnitStyle = (layout = 'landscape') => {
     let fontSize = '14px';
-    if (layout === 'landscape_3') {
+    if (layout === 'landscape_1') {
+        fontSize = '46px';
+    } else if (layout === 'landscape_2') {
+        fontSize = '38px';
+    } else if (layout === 'landscape_3') {
         fontSize = '40px';
     } else if (layout === 'landscape_4') {
         fontSize = '34px';
@@ -167,6 +211,8 @@ const getDynamicUnitStyle = (layout = 'landscape') => {
 };
 
 const getDynamicUnitFontSize = (layout = 'landscape') => {
+    if (layout === 'landscape_1') return '34px';
+    if (layout === 'landscape_2') return '26px';
     if (layout === 'landscape_3') return '26px';
     if (layout === 'landscape_4') return '22px';
     if (layout === 'landscape_6') return '18px';
@@ -177,6 +223,8 @@ const getDynamicUnitFontSize = (layout = 'landscape') => {
 };
 
 const getDynamicBadgeFontSize = (layout = 'landscape') => {
+    if (layout === 'landscape_1') return '24px';
+    if (layout === 'landscape_2') return '18px';
     if (layout === 'landscape_3') return '16px';
     if (layout === 'landscape_4') return '15px';
     if (layout === 'landscape_6') return '13px';
@@ -188,7 +236,11 @@ const getDynamicBadgeFontSize = (layout = 'landscape') => {
 
 const getSheetLogoStyle = (layout = 'portrait_12', showProductImages = true) => {
     let height = '42px';
-    if (layout === 'landscape_3') {
+    if (layout === 'landscape_1') {
+        height = showProductImages ? '96px' : '116px';
+    } else if (layout === 'landscape_2') {
+        height = showProductImages ? '82px' : '98px';
+    } else if (layout === 'landscape_3') {
         height = showProductImages ? '50px' : '62px';
     } else if (layout === 'landscape_4') {
         height = showProductImages ? '62px' : '74px';
@@ -678,7 +730,7 @@ export default function PrintOffersPage() {
     const [savingExcelToDb, setSavingExcelToDb] = useState(false);
     const [searchTerm, setSearchTerm] = useState('');
     const [loading, setLoading] = useState(true);
-    const [layout, setLayout] = useState('portrait_12'); // 'portrait_12' (default 3x4 A4) | 'portrait' | 'landscape_3' | 'landscape_4' | 'landscape_6' | 'landscape_12' | 'landscape'
+    const [layout, setLayout] = useState('portrait_12'); // 'portrait_12' (default 3x4 A4) | 'portrait' | 'landscape_1' | 'landscape_2' | 'landscape_3' | 'landscape_4' | 'landscape_6' | 'landscape_12' | 'landscape'
     const [saving, setSaving] = useState(false);
     const [savingProgress, setSavingProgress] = useState('');
 
@@ -1299,14 +1351,7 @@ export default function PrintOffersPage() {
     }, []);
 
     const getSheetItemsPerPage = (layoutName) => {
-        if (layoutName === 'landscape_3') return 3;
-        if (layoutName === 'portrait_12') return 12;
-        if (layoutName === 'portrait') return 15;
-        if (layoutName === 'landscape_4') return 4;
-        if (layoutName === 'landscape_6') return 6;
-        if (layoutName === 'landscape_12') return 12;
-        if (layoutName === 'landscape') return 16;
-        return 12;
+        return SHEET_LAYOUT_MAP[layoutName]?.itemsPerPage ?? 12;
     };
 
     const sheetItemsPerPage = getSheetItemsPerPage(layout);
@@ -1893,14 +1938,7 @@ export default function PrintOffersPage() {
     const posterCardHeight = `${gridAvailableHeight / posterRows}mm`;
 
     // Standard Tag Sheet pagination calculation for UI counts
-    let calculatedSheetItemsPerPage = 12;
-    if (layout === 'landscape_3') calculatedSheetItemsPerPage = 3;
-    else if (layout === 'portrait_12') calculatedSheetItemsPerPage = 12;
-    else if (layout === 'portrait') calculatedSheetItemsPerPage = 15;
-    else if (layout === 'landscape_4') calculatedSheetItemsPerPage = 4;
-    else if (layout === 'landscape_6') calculatedSheetItemsPerPage = 6;
-    else if (layout === 'landscape_12') calculatedSheetItemsPerPage = 12;
-    else if (layout === 'landscape') calculatedSheetItemsPerPage = 16;
+    const calculatedSheetItemsPerPage = getSheetItemsPerPage(layout);
 
     const sheetPool = normalProducts.length > 0 ? normalProducts : products;
     const sheetHasSelection = selectedProductIds.size > 0;
@@ -2236,63 +2274,18 @@ export default function PrintOffersPage() {
                                 <label className="block text-[10px] font-extrabold uppercase text-gray-500 tracking-wider">
                                     Sheet Layout & Tag Grid
                                 </label>
-                                <div className="grid grid-cols-2 sm:grid-cols-4 lg:grid-cols-7 gap-1.5">
-                                    <button
-                                        type="button"
-                                        onClick={() => setLayout('portrait_12')}
-                                        className={`px-3 py-2 rounded-xl font-bold text-xs transition-all shadow-xs cursor-pointer flex flex-col items-center justify-center text-center ${layout === 'portrait_12' ? 'bg-primary text-white shadow-green-200 ring-2 ring-emerald-400' : 'bg-gray-50 text-gray-700 border border-gray-200 hover:bg-gray-100'}`}
-                                    >
-                                        <span className="leading-tight">3x4 Portrait</span>
-                                        <span className="text-[10px] opacity-80">12 Tags (Standard)</span>
-                                    </button>
-                                    <button
-                                        type="button"
-                                        onClick={() => setLayout('portrait')}
-                                        className={`px-3 py-2 rounded-xl font-bold text-xs transition-all shadow-xs cursor-pointer flex flex-col items-center justify-center text-center ${layout === 'portrait' ? 'bg-primary text-white shadow-green-200 ring-2 ring-emerald-400' : 'bg-gray-50 text-gray-700 border border-gray-200 hover:bg-gray-100'}`}
-                                    >
-                                        <span className="leading-tight">3x5 Portrait</span>
-                                        <span className="text-[10px] opacity-80">15 Tags</span>
-                                    </button>
-                                    <button
-                                        type="button"
-                                        onClick={() => setLayout('landscape_3')}
-                                        className={`px-3 py-2 rounded-xl font-bold text-xs transition-all shadow-xs cursor-pointer flex flex-col items-center justify-center text-center ${layout === 'landscape_3' ? 'bg-primary text-white shadow-green-200 ring-2 ring-emerald-400' : 'bg-gray-50 text-gray-700 border border-gray-200 hover:bg-gray-100'}`}
-                                    >
-                                        <span className="leading-tight">1x3 Landscape</span>
-                                        <span className="text-[10px] opacity-80">3 Strip Tags</span>
-                                    </button>
-                                    <button
-                                        type="button"
-                                        onClick={() => setLayout('landscape_4')}
-                                        className={`px-3 py-2 rounded-xl font-bold text-xs transition-all shadow-xs cursor-pointer flex flex-col items-center justify-center text-center ${layout === 'landscape_4' ? 'bg-primary text-white shadow-green-200 ring-2 ring-emerald-400' : 'bg-gray-50 text-gray-700 border border-gray-200 hover:bg-gray-100'}`}
-                                    >
-                                        <span className="leading-tight">2x2 Landscape</span>
-                                        <span className="text-[10px] opacity-80">4 Heavy Tags</span>
-                                    </button>
-                                    <button
-                                        type="button"
-                                        onClick={() => setLayout('landscape_6')}
-                                        className={`px-3 py-2 rounded-xl font-bold text-xs transition-all shadow-xs cursor-pointer flex flex-col items-center justify-center text-center ${layout === 'landscape_6' ? 'bg-primary text-white shadow-green-200 ring-2 ring-emerald-400' : 'bg-gray-50 text-gray-700 border border-gray-200 hover:bg-gray-100'}`}
-                                    >
-                                        <span className="leading-tight">3x2 Landscape</span>
-                                        <span className="text-[10px] opacity-80">6 Large Tags</span>
-                                    </button>
-                                    <button
-                                        type="button"
-                                        onClick={() => setLayout('landscape_12')}
-                                        className={`px-3 py-2 rounded-xl font-bold text-xs transition-all shadow-xs cursor-pointer flex flex-col items-center justify-center text-center ${layout === 'landscape_12' ? 'bg-primary text-white shadow-green-200 ring-2 ring-emerald-400' : 'bg-gray-50 text-gray-700 border border-gray-200 hover:bg-gray-100'}`}
-                                    >
-                                        <span className="leading-tight">4x3 Landscape</span>
-                                        <span className="text-[10px] opacity-80">12 Tags</span>
-                                    </button>
-                                    <button
-                                        type="button"
-                                        onClick={() => setLayout('landscape')}
-                                        className={`px-3 py-2 rounded-xl font-bold text-xs transition-all shadow-xs cursor-pointer flex flex-col items-center justify-center text-center ${layout === 'landscape' ? 'bg-primary text-white shadow-green-200 ring-2 ring-emerald-400' : 'bg-gray-50 text-gray-700 border border-gray-200 hover:bg-gray-100'}`}
-                                    >
-                                        <span className="leading-tight">4x4 Landscape</span>
-                                        <span className="text-[10px] opacity-80">16 Tags</span>
-                                    </button>
+                                <div className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-5 xl:grid-cols-9 gap-1.5">
+                                    {SHEET_LAYOUT_OPTIONS.map((opt) => (
+                                        <button
+                                            key={opt.id}
+                                            type="button"
+                                            onClick={() => setLayout(opt.id)}
+                                            className={`px-3 py-2 rounded-xl font-bold text-xs transition-all shadow-xs cursor-pointer flex flex-col items-center justify-center text-center ${layout === opt.id ? 'bg-primary text-white shadow-green-200 ring-2 ring-emerald-400' : 'bg-gray-50 text-gray-700 border border-gray-200 hover:bg-gray-100'}`}
+                                        >
+                                            <span className="leading-tight">{opt.title}</span>
+                                            <span className="text-[10px] opacity-80">{opt.subtitle}</span>
+                                        </button>
+                                    ))}
                                 </div>
                             </div>
 
@@ -3750,32 +3743,10 @@ export default function PrintOffersPage() {
                     /* STANDARD TAG SHEETS CONTAINER (Like Uploaded Tags with Border & Normal Editable Price) */
                     <div className="w-full flex flex-col gap-6 print:gap-0">
                         {(() => {
-                            const isSheetLandscape = layout !== 'portrait' && layout !== 'portrait_12';
-                            let itemsPerPage = 12;
-                            let gridColsClass = 'grid-cols-3';
-
-                            if (layout === 'landscape_3') {
-                                itemsPerPage = 3;
-                                gridColsClass = 'grid-cols-1';
-                            } else if (layout === 'portrait_12') {
-                                itemsPerPage = 12;
-                                gridColsClass = 'grid-cols-3';
-                            } else if (layout === 'portrait') {
-                                itemsPerPage = 15;
-                                gridColsClass = 'grid-cols-3';
-                            } else if (layout === 'landscape_4') {
-                                itemsPerPage = 4;
-                                gridColsClass = 'grid-cols-2';
-                            } else if (layout === 'landscape_6') {
-                                itemsPerPage = 6;
-                                gridColsClass = 'grid-cols-3';
-                            } else if (layout === 'landscape_12') {
-                                itemsPerPage = 12;
-                                gridColsClass = 'grid-cols-4';
-                            } else if (layout === 'landscape') {
-                                itemsPerPage = 16;
-                                gridColsClass = 'grid-cols-4';
-                            }
+                            const sheetConfig = getSheetLayoutConfig(layout);
+                            const isSheetLandscape = sheetConfig.isLandscape;
+                            const itemsPerPage = sheetConfig.itemsPerPage;
+                            const gridColsClass = sheetConfig.gridColsClass;
                             
                             // Pool: prioritize normalProducts with normal prices, fallback to products
                             const pool = normalProducts.length > 0 ? normalProducts : products;
@@ -3895,8 +3866,8 @@ export default function PrintOffersPage() {
                                         className={`grid gap-0 print:gap-0 flex-grow ${gridColsClass}`}
                                         style={{
                                             display: 'grid',
-                                            gridTemplateColumns: layout === 'landscape_3' ? 'repeat(1, 1fr)' : (layout === 'portrait_12' || layout === 'portrait' ? 'repeat(3, 1fr)' : (layout === 'landscape_4' ? 'repeat(2, 1fr)' : (layout === 'landscape_6' ? 'repeat(3, 1fr)' : 'repeat(4, 1fr)'))),
-                                            gridTemplateRows: layout === 'landscape_3' ? 'repeat(3, 1fr)' : (layout === 'portrait_12' ? 'repeat(4, 1fr)' : (layout === 'portrait' ? 'repeat(5, 1fr)' : (layout === 'landscape_4' || layout === 'landscape_6' ? 'repeat(2, 1fr)' : (layout === 'landscape_12' ? 'repeat(3, 1fr)' : 'repeat(4, 1fr)')))),
+                                            gridTemplateColumns: `repeat(${sheetConfig.cols}, 1fr)`,
+                                            gridTemplateRows: `repeat(${sheetConfig.rows}, 1fr)`,
                                             height: 'calc(100% - 6mm)',
                                             width: '100%',
                                             boxSizing: 'border-box'
@@ -3905,7 +3876,7 @@ export default function PrintOffersPage() {
                                         {pageProducts.map((product) => {
                                             const isPlaceholder = product.isPlaceholder;
                                             const isSelected = !isPlaceholder && selectedProductIds.has(product.id);
-                                            const isHorizontalTag = layout === 'landscape_3' || layout === 'landscape_4';
+                                            const isHorizontalTag = sheetConfig.isHorizontalTag;
                                             const mrpVal = (product.mrp !== undefined && product.mrp !== null && parseFloat(product.mrp) > 0)
                                                 ? parseFloat(product.mrp)
                                                 : 0;
@@ -3956,11 +3927,11 @@ export default function PrintOffersPage() {
                                                                 )}
 
                                                                 {isHorizontalTag ? (
-                                                                    /* HORIZONTAL TAG LAYOUT (1x3 & 2x2: Left Image, Right Logo + Title + Massive Price) */
-                                                                    <div className="w-full h-full flex flex-row items-center relative z-10 px-1 py-1">
+                                                                    /* HORIZONTAL TAG LAYOUT (1x1, 1x3 & 2x2: Left Image, Right Logo + Title + Massive Price) */
+                                                                    <div className={`w-full h-full flex flex-row items-center relative z-10 ${layout === 'landscape_1' ? 'px-5 py-4' : 'px-1 py-1'}`}>
                                                                         {/* Left: Product Image */}
                                                                         {showProductImages && (
-                                                                            <div className="w-[42%] sm:w-[45%] h-full flex items-center justify-center p-1.5 relative overflow-hidden shrink-0 z-0">
+                                                                            <div className={`w-[42%] sm:w-[45%] h-full flex items-center justify-center relative overflow-hidden shrink-0 z-0 ${layout === 'landscape_1' ? 'p-4' : 'p-1.5'}`}>
                                                                                 <img
                                                                                     src={getProxiedImageUrl(product.image)}
                                                                                     alt={product.name}
@@ -3971,7 +3942,7 @@ export default function PrintOffersPage() {
                                                                         )}
 
                                                                         {/* Right / Center: Logo, Title, Price */}
-                                                                        <div className={`${showProductImages ? 'w-[58%] sm:w-[55%] justify-between py-1.5 px-1' : 'w-full justify-center gap-2 sm:gap-3 py-2 px-3'} h-full flex flex-col items-center text-center box-border min-w-0 relative z-10`}>
+                                                                        <div className={`${showProductImages ? `w-[58%] sm:w-[55%] justify-between ${layout === 'landscape_1' ? 'py-4 px-3' : 'py-1.5 px-1'}` : `w-full justify-center ${layout === 'landscape_1' ? 'gap-4 py-6 px-6' : 'gap-2 sm:gap-3 py-2 px-3'}`} h-full flex flex-col items-center text-center box-border min-w-0 relative z-10`}>
                                                                             {/* Top: BIG SAVE Smile Logo */}
                                                                             <div className="w-full flex flex-col items-center justify-center shrink-0 pt-0.5">
                                                                                 <img
@@ -3980,7 +3951,7 @@ export default function PrintOffersPage() {
                                                                                     style={getSheetLogoStyle(layout, showProductImages)}
                                                                                 />
                                                                                 {((showMrp && mrpVal > 0) || (showBadges && discountPercent > 0)) && (
-                                                                                    <div className="mt-0.5 text-xs font-black text-black uppercase tracking-tight flex items-center justify-center gap-1.5">
+                                                                                    <div className={`${layout === 'landscape_1' ? 'mt-1.5 text-xl gap-3' : 'mt-0.5 text-xs gap-1.5'} font-black text-black uppercase tracking-tight flex items-center justify-center`}>
                                                                                         {showMrp && mrpVal > 0 && (
                                                                                             <>
                                                                                                 <span>MRP </span>
@@ -4016,8 +3987,8 @@ export default function PrintOffersPage() {
                                                                         </div>
                                                                     </div>
                                                                     ) : (
-                                                                        /* VERTICAL TAG LAYOUT (3x4 Portrait, 3x5, 3x2, 4x3, 4x4: Top Logo, Title, Center Image, Bottom Price) */
-                                                                        <div className={`w-full h-full flex flex-col ${showProductImages ? 'justify-between' : 'justify-center gap-1.5 sm:gap-2.5 my-auto'} items-center text-center p-1.5 sm:p-2 box-border relative overflow-hidden z-10`}>
+                                                                        /* VERTICAL TAG LAYOUT (2x1, 3x4 Portrait, 3x5, 3x2, 4x3, 4x4: Top Logo, Title, Center Image, Bottom Price) */
+                                                                        <div className={`w-full h-full flex flex-col ${showProductImages ? 'justify-between' : 'justify-center gap-1.5 sm:gap-2.5 my-auto'} items-center text-center ${layout === 'landscape_2' ? 'p-3 sm:p-4' : 'p-1.5 sm:p-2'} box-border relative overflow-hidden z-10`}>
                                                                             {/* Top: BIG SAVE Smile Logo */}
                                                                             <div className="w-full flex flex-col items-center justify-center shrink-0 relative z-10 pt-0.5">
                                                                                 <img
@@ -4026,7 +3997,7 @@ export default function PrintOffersPage() {
                                                                                     style={getSheetLogoStyle(layout, showProductImages)}
                                                                                 />
                                                                                 {((showMrp && mrpVal > 0) || (showBadges && discountPercent > 0)) && (
-                                                                                    <div className="mt-0.5 text-[10px] font-black text-black uppercase tracking-tight flex items-center justify-center gap-1">
+                                                                                    <div className={`${layout === 'landscape_2' ? 'mt-1 text-base gap-2' : 'mt-0.5 text-[10px] gap-1'} font-black text-black uppercase tracking-tight flex items-center justify-center`}>
                                                                                         {showMrp && mrpVal > 0 && (
                                                                                             <>
                                                                                                 <span>MRP </span>
@@ -4135,7 +4106,7 @@ export default function PrintOffersPage() {
                                         <footer className="w-full h-[5mm] shrink-0 flex justify-between items-center text-[9px] text-gray-500 font-medium select-none z-10 px-1 pt-1 border-t border-gray-150 print:border-none">
                                             <span>SMILE Supermarket</span>
                                             <span>
-                                                {isSheetLandscape ? 'A4 Landscape Sheet' : 'A4 Portrait Sheet'} ({pageIdx + 1} of {pages.length}) | {layout === 'portrait_12' ? '3×4 Grid (12 Tags)' : (layout === 'portrait' ? '3×5 Grid (15 Tags)' : (layout === 'landscape_3' ? '1×3 Grid (3 Tags)' : (layout === 'landscape_4' ? '2×2 Grid (4 Tags)' : (layout === 'landscape_6' ? '3×2 Grid (6 Tags)' : (layout === 'landscape_12' ? '4×3 Grid (12 Tags)' : '4×4 Grid (16 Tags)')))))} | 300 DPI Print Quality
+                                                {isSheetLandscape ? 'A4 Landscape Sheet' : 'A4 Portrait Sheet'} ({pageIdx + 1} of {pages.length}) | {sheetConfig.footerLabel} | 300 DPI Print Quality
                                             </span>
                                         </footer>
                                     </div>
