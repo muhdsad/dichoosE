@@ -805,11 +805,12 @@ export default function PrintOffersPage() {
     const handleOpenCreateFromUnmatched = (item, unmatchedIdx) => {
         const prefillName = item.excelName && item.excelName !== '(Blank)' ? item.excelName : '';
         const prefillPrice = item.price !== null && item.price !== undefined ? String(item.price) : '';
+        const prefillMrp = item.mrp !== null && item.mrp !== undefined ? String(item.mrp) : '';
         setCreatingFromUnmatched({ ...item, unmatchedIdx });
         setNewProdName(prefillName);
         setNewProdPrice(prefillPrice);
         setNewProdOfferPrice(printMode === 'poster' ? prefillPrice : '');
-        setNewProdMrp('');
+        setNewProdMrp(prefillMrp);
         setNewProdUnit('1 KG');
         setNewProdStock('');
         setNewProdBrand('');
@@ -925,7 +926,9 @@ export default function PrintOffersPage() {
                 unit: createdProduct.unit,
                 oldPrice: finalPrice,
                 oldOfferPrice: finalOfferPrice,
+                oldMrp: parsedMrp > 0 ? parsedMrp : null,
                 newPrice: (printMode === 'poster' && finalOfferPrice) ? finalOfferPrice : finalPrice,
+                newMrp: parsedMrp > 0 ? parsedMrp : null,
                 rowNumber: creatingFromUnmatched.rowNumber,
             };
 
@@ -1422,7 +1425,9 @@ export default function PrintOffersPage() {
     };
 
     const applyExcelOverridesToCatalog = (matchedList, targetMode = printMode) => {
-        const priceMap = new Map(matchedList.map(m => [m.productId, m.newPrice]));
+        const overrideMap = new Map(
+            matchedList.map(m => [m.productId, { newPrice: m.newPrice, newMrp: m.newMrp ?? null }])
+        );
         const base = originalCatalogRef.current;
 
         const baseAll = base.allCatalogProducts.length > 0 ? base.allCatalogProducts : allCatalogProducts;
@@ -1430,23 +1435,24 @@ export default function PrintOffersPage() {
         const baseOffers = base.products.length > 0 ? base.products : products;
 
         const applyPrice = (item) => {
-            if (!priceMap.has(item.id)) return item;
-            const newPrice = priceMap.get(item.id);
+            if (!overrideMap.has(item.id)) return item;
+            const { newPrice, newMrp } = overrideMap.get(item.id);
+            const mrpOverride = newMrp !== null && newMrp !== undefined ? { mrp: newMrp } : {};
             return targetMode === 'poster'
-                ? { ...item, price: newPrice, offerPrice: newPrice }
-                : { ...item, price: newPrice };
+                ? { ...item, price: newPrice, offerPrice: newPrice, ...mrpOverride }
+                : { ...item, price: newPrice, ...mrpOverride };
         };
 
         const updatedAll = baseAll.map(applyPrice);
 
         const normalIds = new Set(baseNormal.map(p => p.id));
-        const extraMatchedForNormal = updatedAll.filter(p => priceMap.has(p.id) && !normalIds.has(p.id));
+        const extraMatchedForNormal = updatedAll.filter(p => overrideMap.has(p.id) && !normalIds.has(p.id));
         const updatedNormal = [...baseNormal.map(applyPrice), ...extraMatchedForNormal];
 
         let updatedOffers = baseOffers.map(applyPrice);
         if (targetMode === 'poster') {
             const offerIds = new Set(baseOffers.map(p => p.id));
-            const extraMatchedForOffers = updatedAll.filter(p => priceMap.has(p.id) && !offerIds.has(p.id));
+            const extraMatchedForOffers = updatedAll.filter(p => overrideMap.has(p.id) && !offerIds.has(p.id));
             updatedOffers = [...updatedOffers, ...extraMatchedForOffers];
         }
 
@@ -1528,10 +1534,11 @@ export default function PrintOffersPage() {
             ? sampleSource.map(p => ({
                 'Product Name': p.name,
                 'Price': p.offerPrice || p.price || 99,
+                'MRP': p.mrp || p.price || 120,
             }))
             : [
-                { 'Product Name': 'SAMPLE PRODUCT 1', 'Price': 99 },
-                { 'Product Name': 'SAMPLE PRODUCT 2', 'Price': 149 },
+                { 'Product Name': 'SAMPLE PRODUCT 1', 'Price': 99, 'MRP': 120 },
+                { 'Product Name': 'SAMPLE PRODUCT 2', 'Price': 149, 'MRP': 180 },
             ];
 
         const ws = XLSX.utils.json_to_sheet(sampleData);
@@ -1557,7 +1564,11 @@ export default function PrintOffersPage() {
     const handleSaveExcelPricesToDb = async () => {
         if (!excelUploadResult || excelUploadResult.matched.length === 0) return;
 
-        const fieldLabel = printMode === 'poster' ? 'offer prices' : 'prices';
+        const hasMrpUpdates = excelUploadResult.matched.some(
+            m => m.newMrp !== null && m.newMrp !== undefined
+        );
+        const baseFieldLabel = printMode === 'poster' ? 'offer prices' : 'prices';
+        const fieldLabel = hasMrpUpdates ? `${baseFieldLabel} & MRP` : baseFieldLabel;
         if (!confirm(`Save the uploaded ${fieldLabel} for ${excelUploadResult.matched.length} matched product(s) to the database?`)) {
             return;
         }
@@ -1572,7 +1583,11 @@ export default function PrintOffersPage() {
                 const batch = writeBatch(db);
                 for (const item of chunk) {
                     const productRef = doc(db, 'products', item.productId);
-                    batch.update(productRef, { [fieldToUpdate]: item.newPrice });
+                    const updatePayload = { [fieldToUpdate]: item.newPrice };
+                    if (item.newMrp !== null && item.newMrp !== undefined) {
+                        updatePayload.mrp = item.newMrp;
+                    }
+                    batch.update(productRef, updatePayload);
                 }
                 await batch.commit();
             }
@@ -2086,10 +2101,10 @@ export default function PrintOffersPage() {
                             </div>
                             <div>
                                 <h2 className="text-sm font-extrabold text-gray-900">
-                                    Upload Excel Price List (Product Name &amp; Price)
+                                    Upload Excel Price List (Product Name, Price &amp; MRP)
                                 </h2>
                                 <p className="text-xs text-gray-500">
-                                    Upload a 2-column spreadsheet (.xlsx, .xls, .csv) with Product Name and Price to match existing products and display them with the new uploaded price.
+                                    Upload a spreadsheet (.xlsx, .xls, .csv) with Product Name, Price, and optional MRP to match existing products and display them with the new uploaded price and MRP.
                                 </p>
                             </div>
                         </div>
@@ -2099,7 +2114,7 @@ export default function PrintOffersPage() {
                                 type="button"
                                 onClick={handleDownloadExcelSample}
                                 className="bg-gray-50 hover:bg-gray-100 text-gray-700 border border-gray-300 px-3 py-2 rounded-xl font-bold text-xs transition flex items-center gap-1.5 cursor-pointer"
-                                title="Download sample 2-column Excel file"
+                                title="Download sample Excel file with Product Name, Price, and MRP"
                             >
                                 <FaDownload className="w-3 h-3 text-gray-500" /> Sample Excel
                             </button>
@@ -2208,7 +2223,16 @@ export default function PrintOffersPage() {
                                                                     <p className="text-[10px] text-gray-400 truncate">Excel: {item.excelName}</p>
                                                                 )}
                                                             </div>
-                                                            <div className="flex items-center gap-2 shrink-0">
+                                                            <div className="flex items-center gap-2 shrink-0 flex-wrap justify-end">
+                                                                {item.newMrp !== null && item.newMrp !== undefined && (
+                                                                    <span className="text-[10px] font-bold text-blue-700 bg-blue-50 px-1.5 py-0.5 rounded">
+                                                                        MRP:{' '}
+                                                                        {item.oldMrp !== null && item.oldMrp !== undefined && item.oldMrp !== item.newMrp && (
+                                                                            <span className="text-gray-400 line-through mr-1">₹{Number(item.oldMrp).toFixed(2)}</span>
+                                                                        )}
+                                                                        ₹{Number(item.newMrp).toFixed(2)}
+                                                                    </span>
+                                                                )}
                                                                 <span className="text-gray-400 line-through">₹{Number(previousPrice || 0).toFixed(2)}</span>
                                                                 <span className="font-extrabold text-emerald-700 bg-emerald-50 px-2 py-0.5 rounded">
                                                                     ₹{Number(item.newPrice).toFixed(2)}
@@ -2246,6 +2270,11 @@ export default function PrintOffersPage() {
                                                             <p className="text-[10px] text-amber-700">{item.reason}</p>
                                                         </div>
                                                         <div className="flex items-center gap-2 shrink-0">
+                                                            {item.mrp !== null && item.mrp !== undefined && (
+                                                                <span className="text-[10px] font-bold text-blue-700 bg-blue-50 px-1.5 py-0.5 rounded">
+                                                                    MRP ₹{Number(item.mrp).toFixed(2)}
+                                                                </span>
+                                                            )}
                                                             <span className="text-gray-700 font-extrabold">
                                                                 {item.price !== null ? `₹${Number(item.price).toFixed(2)}` : String(item.rawPrice || '-')}
                                                             </span>

@@ -1,5 +1,5 @@
 /**
- * Utilities for parsing a 2-column Excel/CSV sheet (Product Name + Price)
+ * Utilities for parsing an Excel/CSV sheet (Product Name + Price + optional MRP)
  * and matching rows against existing catalog products.
  */
 
@@ -25,7 +25,16 @@ const PRICE_HEADER_ALIASES = [
     'unitprice',
     'amount',
     'cost',
+];
+
+const MRP_HEADER_ALIASES = [
     'mrp',
+    'maximumretailprice',
+    'maxretailprice',
+    'oldprice',
+    'actualprice',
+    'regularprice',
+    'listprice',
 ];
 
 /**
@@ -86,13 +95,16 @@ export const parseExcelPrice = (raw) => {
  * Finds the best matching column index from a header row given prioritized aliases.
  * @param {string[]} normalizedHeaders
  * @param {string[]} aliases
- * @param {number} excludeIdx
+ * @param {number | number[]} excludeIdx
  * @returns {number}
  */
 const findBestHeaderIndex = (normalizedHeaders, aliases, excludeIdx = -1) => {
+    const excluded = new Set(
+        (Array.isArray(excludeIdx) ? excludeIdx : [excludeIdx]).filter((i) => i !== -1)
+    );
     for (const alias of aliases) {
         const idx = normalizedHeaders.findIndex(
-            (cell, i) => i !== excludeIdx && cell === alias
+            (cell, i) => !excluded.has(i) && cell === alias
         );
         if (idx !== -1) return idx;
     }
@@ -100,10 +112,10 @@ const findBestHeaderIndex = (normalizedHeaders, aliases, excludeIdx = -1) => {
 };
 
 /**
- * Extracts Product Name and Price rows from a 2D sheet array (sheet_to_json with header: 1).
+ * Extracts Product Name, Price, and optional MRP rows from a 2D sheet array (sheet_to_json with header: 1).
  * Handles standard headers, custom headers, reversed columns, and headerless 2-column sheets.
  * @param {Array<Array<unknown>>} sheetRows
- * @returns {{ rows: Array<{ rowNumber: number, rawName: string, rawPrice: unknown, parsedPrice: number | null }>, hasHeader: boolean }}
+ * @returns {{ rows: Array<{ rowNumber: number, rawName: string, rawPrice: unknown, parsedPrice: number | null, rawMrp: unknown, parsedMrp: number | null }>, hasHeader: boolean }}
  */
 export const extractNamePriceRowsFromSheet = (sheetRows) => {
     if (!Array.isArray(sheetRows) || sheetRows.length === 0) {
@@ -132,6 +144,7 @@ export const extractNamePriceRowsFromSheet = (sheetRows) => {
     const normalizedHeaders = firstRow.map(normalizeHeader);
     let nameColIdx = findBestHeaderIndex(normalizedHeaders, NAME_HEADER_ALIASES);
     let priceColIdx = findBestHeaderIndex(normalizedHeaders, PRICE_HEADER_ALIASES, nameColIdx);
+    let mrpColIdx = findBestHeaderIndex(normalizedHeaders, MRP_HEADER_ALIASES, [nameColIdx, priceColIdx]);
     let hasHeader = false;
     let startRowIdx = firstNonEmptyIdx;
 
@@ -139,11 +152,29 @@ export const extractNamePriceRowsFromSheet = (sheetRows) => {
         hasHeader = true;
         startRowIdx = firstNonEmptyIdx + 1;
     } else if (nameColIdx !== -1) {
-        priceColIdx = nonEmptyCols.find((c) => c !== nameColIdx) ?? 1;
+        const otherCol = nonEmptyCols.find((c) => c !== nameColIdx && c !== mrpColIdx);
+        if (otherCol !== undefined) {
+            priceColIdx = otherCol;
+        } else if (mrpColIdx !== -1) {
+            // 2-column sheet with only Product Name and MRP: treat second column as price for compatibility
+            priceColIdx = mrpColIdx;
+            mrpColIdx = -1;
+        } else {
+            priceColIdx = nonEmptyCols.find((c) => c !== nameColIdx) ?? 1;
+        }
         hasHeader = true;
         startRowIdx = firstNonEmptyIdx + 1;
     } else if (priceColIdx !== -1) {
-        nameColIdx = nonEmptyCols.find((c) => c !== priceColIdx) ?? 0;
+        nameColIdx =
+            nonEmptyCols.find((c) => c !== priceColIdx && c !== mrpColIdx) ??
+            nonEmptyCols.find((c) => c !== priceColIdx) ??
+            0;
+        hasHeader = true;
+        startRowIdx = firstNonEmptyIdx + 1;
+    } else if (mrpColIdx !== -1 && nonEmptyCols.length >= 3) {
+        const remainingCols = nonEmptyCols.filter((c) => c !== mrpColIdx);
+        nameColIdx = remainingCols[0];
+        priceColIdx = remainingCols[1];
         hasHeader = true;
         startRowIdx = firstNonEmptyIdx + 1;
     } else {
@@ -180,14 +211,18 @@ export const extractNamePriceRowsFromSheet = (sheetRows) => {
         const rawName = String(row[nameColIdx] ?? '').trim();
         const rawPrice = row[priceColIdx];
         const rawPriceStr = String(rawPrice ?? '').trim();
+        const rawMrp = mrpColIdx !== -1 ? row[mrpColIdx] : '';
+        const rawMrpStr = String(rawMrp ?? '').trim();
 
-        if (!rawName && !rawPriceStr) continue;
+        if (!rawName && !rawPriceStr && !rawMrpStr) continue;
 
         rows.push({
             rowNumber: i + 1,
             rawName,
             rawPrice,
             parsedPrice: parseExcelPrice(rawPrice),
+            rawMrp,
+            parsedMrp: mrpColIdx !== -1 ? parseExcelPrice(rawMrp) : null,
         });
     }
 
@@ -198,11 +233,11 @@ export const extractNamePriceRowsFromSheet = (sheetRows) => {
  * Matches parsed Excel rows against catalog products by name (case-insensitive,
  * whitespace/punctuation-normalized, and optional name+unit fallback).
  *
- * @param {Array<{ rowNumber: number, rawName: string, rawPrice: unknown, parsedPrice: number | null }>} parsedRows
+ * @param {Array<{ rowNumber: number, rawName: string, rawPrice: unknown, parsedPrice: number | null, rawMrp?: unknown, parsedMrp?: number | null }>} parsedRows
  * @param {Array<Object>} catalog
  * @returns {{
- *   matched: Array<{ productId: string, excelName: string, productName: string, unit: string, oldPrice: number, oldOfferPrice: number | null, newPrice: number, rowNumber: number }>,
- *   unmatched: Array<{ rowNumber: number, excelName: string, rawPrice: unknown, price: number | null, reason: string }>,
+ *   matched: Array<{ productId: string, excelName: string, productName: string, unit: string, oldPrice: number, oldOfferPrice: number | null, oldMrp: number | null, newPrice: number, newMrp: number | null, rowNumber: number }>,
+ *   unmatched: Array<{ rowNumber: number, excelName: string, rawPrice: unknown, price: number | null, rawMrp: unknown, mrp: number | null, reason: string }>,
  *   totalRows: number
  * }}
  */
@@ -237,6 +272,8 @@ export const matchExcelRowsToProducts = (parsedRows, catalog) => {
                 excelName: '(Blank)',
                 rawPrice: row.rawPrice,
                 price: row.parsedPrice,
+                rawMrp: row.rawMrp ?? '',
+                mrp: row.parsedMrp ?? null,
                 reason: 'Missing product name',
             });
             continue;
@@ -248,6 +285,8 @@ export const matchExcelRowsToProducts = (parsedRows, catalog) => {
                 excelName: row.rawName,
                 rawPrice: row.rawPrice,
                 price: null,
+                rawMrp: row.rawMrp ?? '',
+                mrp: row.parsedMrp ?? null,
                 reason: 'Invalid or missing price',
             });
             continue;
@@ -266,11 +305,14 @@ export const matchExcelRowsToProducts = (parsedRows, catalog) => {
                 excelName: row.rawName,
                 rawPrice: row.rawPrice,
                 price: row.parsedPrice,
+                rawMrp: row.rawMrp ?? '',
+                mrp: row.parsedMrp ?? null,
                 reason: 'Product not found in catalog',
             });
             continue;
         }
 
+        const parsedProductMrp = Number(product.mrp);
         matchedById.set(product.id, {
             productId: product.id,
             excelName: row.rawName,
@@ -278,7 +320,9 @@ export const matchExcelRowsToProducts = (parsedRows, catalog) => {
             unit: product.unit || '',
             oldPrice: Number(product.price) || 0,
             oldOfferPrice: product.offerPrice ? Number(product.offerPrice) : null,
+            oldMrp: Number.isFinite(parsedProductMrp) && parsedProductMrp > 0 ? parsedProductMrp : null,
             newPrice: row.parsedPrice,
+            newMrp: row.parsedMrp ?? null,
             rowNumber: row.rowNumber,
         });
     }
