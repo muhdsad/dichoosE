@@ -1,12 +1,13 @@
 "use client";
-import { useState, useEffect, useRef } from 'react';
+import { useState, useEffect, useRef, useMemo } from 'react';
 import { db } from '../../../lib/firebase';
 import { collection, getDocs, addDoc, doc, updateDoc, deleteDoc, deleteField, writeBatch } from 'firebase/firestore';
 import * as XLSX from 'xlsx';
 import { useCategories } from '../../../context/CategoryContext';
 import { getDirectDriveLink } from '../../../utils/productUtils';
 import { extractNamePriceRowsFromSheet, matchExcelRowsToProducts } from '../../../utils/excelOfferMatch';
-import { FaImage, FaTrash, FaCheck, FaTimes, FaUndo, FaSearch, FaPencilAlt, FaBookmark, FaSave, FaFileExcel, FaUpload, FaDownload, FaCheckCircle, FaExclamationTriangle, FaPlus } from 'react-icons/fa';
+import { buildPdfFromCanvasPages, downloadPdfBlob } from '../../../utils/pdfExport';
+import { FaImage, FaTrash, FaCheck, FaTimes, FaUndo, FaSearch, FaPencilAlt, FaBookmark, FaSave, FaFileExcel, FaUpload, FaDownload, FaCheckCircle, FaExclamationTriangle, FaPlus, FaPrint, FaFilePdf, FaSlidersH, FaBoxOpen, FaSyncAlt, FaExpand, FaCompress } from 'react-icons/fa';
 
 const getProxiedImageUrl = (url) => {
     if (!url) return '/categories/default.png';
@@ -486,8 +487,8 @@ const getMrpFontSize = (layout) => {
 
 const getDiscountFontSize = (layout, isLandscape = false) => {
     if (layout === '1') return isLandscape ? '18px' : '20px';
-    if (layout === '2_landscape') return '18px';
-    if (layout === '3_landscape') return '13px';
+    if (layout === '2_landscape' || (layout === '2' && isLandscape)) return '18px';
+    if (layout === '3_landscape' || (layout === '3' && isLandscape)) return '13px';
     if (layout === '2_portrait' || layout === '2') return isLandscape ? '16px' : '15px';
     if (layout === '4') return isLandscape ? '13px' : '16px';
     if (layout === '6') return isLandscape ? '11px' : '13px';
@@ -761,6 +762,13 @@ export default function PrintOffersPage() {
     const [showMrp, setShowMrp] = useState(true);
     const [showSelectedOnly, setShowSelectedOnly] = useState(true);
     const [isSheetPickerOpen, setIsSheetPickerOpen] = useState(true);
+
+    // Mobile-First Studio & Print Controls
+    const [activeControlTab, setActiveControlTab] = useState('products'); // 'products' | 'design' | 'excel'
+    const [fitPreviewToScreen, setFitPreviewToScreen] = useState(true);
+    const [previewScale, setPreviewScale] = useState(1);
+    const [rotateLandscapeForPortraitPrint, setRotateLandscapeForPortraitPrint] = useState(false);
+    const previewViewportRef = useRef(null);
 
     // Saved Selections States
     const [savedSelections, setSavedSelections] = useState([]);
@@ -1395,7 +1403,7 @@ export default function PrintOffersPage() {
                 targetLayout = (posterLayout === '4' || posterLayout === '6' || posterLayout === '8' || posterLayout === '12') ? posterLayout : '6';
                 setPosterLayout(targetLayout);
             } else if (newMode === 'poster') {
-                targetLayout = (posterLayout === '4' || posterLayout === '6' || posterLayout === '8' || posterLayout === '12' || posterLayout === '1' || posterLayout === '2_portrait' || posterLayout === '2_landscape' || posterLayout === '3_landscape') ? posterLayout : '6';
+                targetLayout = (posterLayout === '1' || posterLayout === '2' || posterLayout === '3' || posterLayout === '4' || posterLayout === '6' || posterLayout === '8' || posterLayout === '12' || posterLayout === '16' || posterLayout === '2_portrait' || posterLayout === '2_landscape' || posterLayout === '3_landscape') ? posterLayout : '6';
                 setPosterLayout(targetLayout);
             }
             const count = parseInt(targetLayout) || 6;
@@ -1412,7 +1420,7 @@ export default function PrintOffersPage() {
             targetLayout = (posterLayout === '4' || posterLayout === '6' || posterLayout === '8' || posterLayout === '12') ? posterLayout : '6';
             setPosterLayout(targetLayout);
         } else if (newMode === 'poster') {
-            targetLayout = (posterLayout === '4' || posterLayout === '6' || posterLayout === '8' || posterLayout === '12' || posterLayout === '1' || posterLayout === '2_portrait' || posterLayout === '2_landscape' || posterLayout === '3_landscape') ? posterLayout : '6';
+            targetLayout = (posterLayout === '1' || posterLayout === '2' || posterLayout === '3' || posterLayout === '4' || posterLayout === '6' || posterLayout === '8' || posterLayout === '12' || posterLayout === '16' || posterLayout === '2_portrait' || posterLayout === '2_landscape' || posterLayout === '3_landscape') ? posterLayout : '6';
             setPosterLayout(targetLayout);
         }
         const pool = newMode === 'normal_poster' ? normalProducts : products;
@@ -1682,6 +1690,24 @@ export default function PrintOffersPage() {
         }
     };
 
+    const resetScaledPreviewInClone = (clonedDoc, clonedEl) => {
+        if (!clonedDoc) return;
+        clonedDoc.querySelectorAll('.a4-preview-scaler-outer').forEach((el) => {
+            el.style.width = 'auto';
+            el.style.height = 'auto';
+            el.style.overflow = 'visible';
+        });
+        clonedDoc.querySelectorAll('.a4-preview-scaler-inner').forEach((el) => {
+            el.style.transform = 'none';
+            el.style.width = 'auto';
+            el.style.height = 'auto';
+        });
+        if (clonedEl) {
+            clonedEl.style.border = 'none';
+            clonedEl.style.boxShadow = 'none';
+        }
+    };
+
     const handleSaveCardAsPng = async (productId, productName) => {
         setSaving(true);
         try {
@@ -1696,7 +1722,10 @@ export default function PrintOffersPage() {
                 scale: 4, // High resolution
                 useCORS: true,
                 backgroundColor: '#ffffff',
-                logging: true
+                windowWidth: Math.max(document.documentElement.scrollWidth, 1400),
+                windowHeight: Math.max(document.documentElement.scrollHeight, 10000),
+                onclone: (clonedDoc, clonedEl) => resetScaledPreviewInClone(clonedDoc, clonedEl),
+                logging: false
             });
 
             const dataUrl = canvas.toDataURL('image/png');
@@ -1718,6 +1747,341 @@ export default function PrintOffersPage() {
     const isPageLandscape = (printMode === 'poster' || printMode === 'normal_poster')
         ? isLandscapePoster 
         : isSheetLandscape;
+
+    // Auto-enable 90-degree portrait-paper rotation on iOS WebKit devices (which ignore @page { size: landscape })
+    useEffect(() => {
+        if (typeof navigator === 'undefined') return;
+        const ua = navigator.userAgent || '';
+        const isIOS = /iPad|iPhone|iPod/.test(ua) || (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1);
+        if (isIOS) {
+            setRotateLandscapeForPortraitPrint(true);
+        }
+    }, []);
+
+    // Auto-fit A4 preview inside mobile/tablet viewports without awkward horizontal scrolling
+    useEffect(() => {
+        const updateScale = () => {
+            if (!fitPreviewToScreen) {
+                setPreviewScale(1);
+                return;
+            }
+            const containerEl = previewViewportRef.current;
+            const containerWidth = containerEl
+                ? containerEl.clientWidth
+                : (typeof window !== 'undefined' ? window.innerWidth - 24 : 1200);
+            const targetWidthPx = isPageLandscape ? 1122.52 : 793.70;
+            const availableWidth = Math.max(240, containerWidth - 8);
+            const nextScale = Math.min(1, availableWidth / targetWidthPx);
+            setPreviewScale(nextScale);
+        };
+
+        updateScale();
+
+        let observer;
+        if (typeof ResizeObserver !== 'undefined' && previewViewportRef.current) {
+            observer = new ResizeObserver(updateScale);
+            observer.observe(previewViewportRef.current);
+        }
+        window.addEventListener('resize', updateScale);
+        return () => {
+            if (observer) observer.disconnect();
+            window.removeEventListener('resize', updateScale);
+        };
+    }, [fitPreviewToScreen, isPageLandscape, printMode, layout, posterLayout, loading, selectedProductIds.size]);
+
+    const printDynamicCss = useMemo(() => {
+        const useRotatedPortraitForLandscape = isPageLandscape && rotateLandscapeForPortraitPrint;
+        const pageOrientationKeyword = (!isPageLandscape || useRotatedPortraitForLandscape) ? 'portrait' : 'landscape';
+
+        const frameRules = useRotatedPortraitForLandscape
+            ? `
+                .print-page-frame {
+                    position: relative !important;
+                    width: 210mm !important;
+                    min-width: 210mm !important;
+                    max-width: 210mm !important;
+                    height: 297mm !important;
+                    min-height: 297mm !important;
+                    max-height: 297mm !important;
+                    margin: 0 auto !important;
+                    padding: 0 !important;
+                    overflow: hidden !important;
+                    box-sizing: border-box !important;
+                    page-break-inside: avoid !important;
+                    break-inside: avoid !important;
+                    page-break-after: always !important;
+                    break-after: page !important;
+                }
+                .print-page-frame.is-last-page,
+                .sheet-page-wrapper:last-child .print-page-frame {
+                    page-break-after: auto !important;
+                    break-after: auto !important;
+                }
+                .print-page-frame > .promotional-poster-target,
+                .print-page-frame > .sheet-page {
+                    position: absolute !important;
+                    top: 0 !important;
+                    left: 0 !important;
+                    width: 297mm !important;
+                    min-width: 297mm !important;
+                    max-width: 297mm !important;
+                    height: 210mm !important;
+                    min-height: 210mm !important;
+                    max-height: 210mm !important;
+                    transform-origin: top left !important;
+                    transform: translateX(210mm) rotate(90deg) !important;
+                    margin: 0 !important;
+                    border: none !important;
+                    box-shadow: none !important;
+                }
+            `
+            : `
+                .print-page-frame {
+                    position: relative !important;
+                    width: ${isPageLandscape ? '297mm' : '210mm'} !important;
+                    min-width: ${isPageLandscape ? '297mm' : '210mm'} !important;
+                    max-width: ${isPageLandscape ? '297mm' : '210mm'} !important;
+                    height: ${isPageLandscape ? '210mm' : '297mm'} !important;
+                    min-height: ${isPageLandscape ? '210mm' : '297mm'} !important;
+                    max-height: ${isPageLandscape ? '210mm' : '297mm'} !important;
+                    margin: 0 auto !important;
+                    padding: 0 !important;
+                    overflow: hidden !important;
+                    box-sizing: border-box !important;
+                    page-break-inside: avoid !important;
+                    break-inside: avoid !important;
+                    page-break-after: always !important;
+                    break-after: page !important;
+                }
+                .print-page-frame.is-last-page,
+                .sheet-page-wrapper:last-child .print-page-frame {
+                    page-break-after: auto !important;
+                    break-after: auto !important;
+                }
+                .promotional-poster-target {
+                    width: ${isLandscapePoster ? '297mm' : '210mm'} !important;
+                    min-width: ${isLandscapePoster ? '297mm' : '210mm'} !important;
+                    max-width: ${isLandscapePoster ? '297mm' : '210mm'} !important;
+                    height: ${isLandscapePoster ? '210mm' : '297mm'} !important;
+                    min-height: ${isLandscapePoster ? '210mm' : '297mm'} !important;
+                    max-height: ${isLandscapePoster ? '210mm' : '297mm'} !important;
+                    padding: 0 !important;
+                    margin: 0 !important;
+                    box-sizing: border-box !important;
+                    page-break-inside: avoid !important;
+                    break-inside: avoid !important;
+                    border: none !important;
+                    box-shadow: none !important;
+                }
+                .sheet-page {
+                    width: ${isSheetLandscape ? '297mm' : '210mm'} !important;
+                    min-width: ${isSheetLandscape ? '297mm' : '210mm'} !important;
+                    max-width: ${isSheetLandscape ? '297mm' : '210mm'} !important;
+                    height: ${isSheetLandscape ? '210mm' : '297mm'} !important;
+                    min-height: ${isSheetLandscape ? '210mm' : '297mm'} !important;
+                    max-height: ${isSheetLandscape ? '210mm' : '297mm'} !important;
+                    padding: 3mm 4mm 2mm 4mm !important;
+                    margin: 0 !important;
+                    box-sizing: border-box !important;
+                    page-break-inside: avoid !important;
+                    break-inside: avoid !important;
+                    border: none !important;
+                    box-shadow: none !important;
+                }
+            `;
+
+        return `
+            @page {
+                size: A4 ${pageOrientationKeyword};
+                margin: 0mm !important;
+            }
+            @media print {
+                html, body {
+                    margin: 0 !important;
+                    padding: 0 !important;
+                    width: 100% !important;
+                    height: auto !important;
+                    min-height: 0 !important;
+                    display: block !important;
+                    background: #ffffff !important;
+                    overflow: visible !important;
+                    -webkit-print-color-adjust: exact !important;
+                    print-color-adjust: exact !important;
+                }
+                body > div, main {
+                    margin: 0 !important;
+                    padding: 0 !important;
+                    max-width: none !important;
+                    width: 100% !important;
+                    height: auto !important;
+                    min-height: 0 !important;
+                    display: block !important;
+                    overflow: visible !important;
+                }
+                #print-offers-container {
+                    width: 100% !important;
+                    min-width: 0 !important;
+                    max-width: none !important;
+                    padding: 0 !important;
+                    margin: 0 !important;
+                    background: #ffffff !important;
+                }
+                .a4-preview-scaler-outer {
+                    width: auto !important;
+                    height: auto !important;
+                    min-height: 0 !important;
+                    overflow: visible !important;
+                    margin: 0 !important;
+                    padding: 0 !important;
+                    display: block !important;
+                }
+                .a4-preview-scaler-inner {
+                    transform: none !important;
+                    width: auto !important;
+                    height: auto !important;
+                    margin: 0 !important;
+                }
+                .sheet-page-wrapper {
+                    margin: 0 !important;
+                    padding: 0 !important;
+                    display: block !important;
+                    width: auto !important;
+                }
+                ${frameRules}
+                .sheet-tag-cell {
+                    border: 1px dashed #9ca3af !important;
+                    page-break-inside: avoid !important;
+                    break-inside: avoid !important;
+                    box-sizing: border-box !important;
+                }
+                .sheet-tag-card {
+                    border: 2px solid #000000 !important;
+                    page-break-inside: avoid !important;
+                    break-inside: avoid !important;
+                    box-sizing: border-box !important;
+                }
+                .grid {
+                    display: grid !important;
+                    width: 100% !important;
+                    margin: 0 !important;
+                    padding: 0 !important;
+                }
+                .page-break-inside-avoid {
+                    page-break-inside: avoid !important;
+                    break-inside: avoid !important;
+                }
+            }
+        `;
+    }, [isPageLandscape, isLandscapePoster, isSheetLandscape, rotateLandscapeForPortraitPrint]);
+
+    // Inject @page & @media print rules directly into document.head so mobile browsers always respect orientation
+    useEffect(() => {
+        if (typeof document === 'undefined') return;
+        const styleId = 'print-offers-dynamic-page-style';
+        let styleEl = document.getElementById(styleId);
+        if (!styleEl) {
+            styleEl = document.createElement('style');
+            styleEl.id = styleId;
+            document.head.appendChild(styleEl);
+        }
+        styleEl.textContent = printDynamicCss;
+        return () => {
+            const existing = document.getElementById(styleId);
+            if (existing && existing.parentNode) {
+                existing.parentNode.removeChild(existing);
+            }
+        };
+    }, [printDynamicCss]);
+
+    const handlePrint = () => {
+        if (typeof document !== 'undefined') {
+            const styleEl = document.getElementById('print-offers-dynamic-page-style');
+            if (styleEl) {
+                styleEl.textContent = printDynamicCss;
+            }
+        }
+        if (typeof window !== 'undefined') {
+            window.print();
+        }
+    };
+
+    const handleDownloadPdf = async () => {
+        setSaving(true);
+        setSavingProgress('Building PDF...');
+        try {
+            const html2canvas = (await import('html2canvas-pro')).default;
+            const targetWidthPx = isPageLandscape ? 1122.52 : 793.70;
+            const targetHeightPx = isPageLandscape ? 793.70 : 1122.52;
+            const isMobileViewport = typeof window !== 'undefined' && window.innerWidth < 768;
+            const renderScale = isMobileViewport ? 2.5 : 3.0;
+
+            if (printMode === 'poster' || printMode === 'normal_poster') {
+                const element =
+                    document.getElementById('normal-poster-a4-target') ||
+                    document.getElementById('promotional-poster-a4-target');
+                if (!element) {
+                    alert('Error: Poster element not found.');
+                    return;
+                }
+
+                const canvas = await html2canvas(element, {
+                    scale: renderScale,
+                    useCORS: true,
+                    backgroundColor: '#ffffff',
+                    width: targetWidthPx,
+                    height: targetHeightPx,
+                    scrollX: 0,
+                    scrollY: 0,
+                    windowWidth: Math.max(document.documentElement.scrollWidth, 1400),
+                    windowHeight: Math.max(document.documentElement.scrollHeight, 10000),
+                    onclone: (clonedDoc, clonedEl) => resetScaledPreviewInClone(clonedDoc, clonedEl),
+                    logging: false
+                });
+
+                const pdfBlob = buildPdfFromCanvasPages([{ canvas, isLandscape: isLandscapePoster }], isLandscapePoster);
+                const fileName = printMode === 'normal_poster'
+                    ? `normal-price-poster-${posterLayout}-${isLandscapePoster ? 'landscape' : 'portrait'}.pdf`
+                    : `promotional-poster-${posterLayout}-${isLandscapePoster ? 'landscape' : 'portrait'}.pdf`;
+                downloadPdfBlob(pdfBlob, fileName);
+                return;
+            }
+
+            const pageElements = document.querySelectorAll('#print-offers-container .sheet-page');
+            if (!pageElements || pageElements.length === 0) {
+                alert('No tag sheets found to export. Please select tags first.');
+                return;
+            }
+
+            const total = pageElements.length;
+            const capturedPages = [];
+            for (let i = 0; i < total; i++) {
+                setSavingProgress(total > 1 ? `PDF Page ${i + 1} of ${total}...` : 'Building PDF...');
+                const canvas = await html2canvas(pageElements[i], {
+                    scale: renderScale,
+                    useCORS: true,
+                    backgroundColor: '#ffffff',
+                    width: targetWidthPx,
+                    height: targetHeightPx,
+                    scrollX: 0,
+                    scrollY: 0,
+                    windowWidth: Math.max(document.documentElement.scrollWidth, 1400),
+                    windowHeight: Math.max(document.documentElement.scrollHeight, 10000),
+                    onclone: (clonedDoc, clonedEl) => resetScaledPreviewInClone(clonedDoc, clonedEl),
+                    logging: false
+                });
+                capturedPages.push({ canvas, isLandscape: isSheetLandscape });
+            }
+
+            const pdfBlob = buildPdfFromCanvasPages(capturedPages, isSheetLandscape);
+            downloadPdfBlob(pdfBlob, `standard-tags-sheet-${layout}.pdf`);
+        } catch (error) {
+            console.error('Error generating A4 PDF:', error);
+            alert('Failed to generate A4 PDF. Please try again.');
+        } finally {
+            setSaving(false);
+            setSavingProgress('');
+        }
+    };
 
     const handleOrientationChange = (newOrientation) => {
         setPosterOrientation(newOrientation);
@@ -1791,14 +2155,9 @@ export default function PrintOffersPage() {
                 height: targetHeightPx,
                 scrollX: 0,
                 scrollY: 0,
-                windowWidth: Math.max(document.documentElement.scrollWidth, 1200),
+                windowWidth: Math.max(document.documentElement.scrollWidth, 1400),
                 windowHeight: Math.max(document.documentElement.scrollHeight, 10000),
-                onclone: (clonedDoc, clonedEl) => {
-                    if (clonedEl) {
-                        clonedEl.style.border = 'none';
-                        clonedEl.style.boxShadow = 'none';
-                    }
-                },
+                onclone: (clonedDoc, clonedEl) => resetScaledPreviewInClone(clonedDoc, clonedEl),
                 logging: false
             });
 
@@ -1844,6 +2203,9 @@ export default function PrintOffersPage() {
                     height: targetHeightPx,
                     scrollX: 0,
                     scrollY: 0,
+                    windowWidth: Math.max(document.documentElement.scrollWidth, 1400),
+                    windowHeight: Math.max(document.documentElement.scrollHeight, 10000),
+                    onclone: (clonedDoc, clonedEl) => resetScaledPreviewInClone(clonedDoc, clonedEl),
                     logging: false
                 });
 
@@ -1883,14 +2245,9 @@ export default function PrintOffersPage() {
                     height: targetHeightPx,
                     scrollX: 0,
                     scrollY: 0,
-                    windowWidth: Math.max(document.documentElement.scrollWidth, 1200),
+                    windowWidth: Math.max(document.documentElement.scrollWidth, 1400),
                     windowHeight: Math.max(document.documentElement.scrollHeight, 10000),
-                    onclone: (clonedDoc, clonedEl) => {
-                        if (clonedEl) {
-                            clonedEl.style.border = 'none';
-                            clonedEl.style.boxShadow = 'none';
-                        }
-                    },
+                    onclone: (clonedDoc, clonedEl) => resetScaledPreviewInClone(clonedDoc, clonedEl),
                     logging: false
                 });
 
@@ -2061,1153 +2418,472 @@ export default function PrintOffersPage() {
 
     const config = posterLayoutConfigs[posterLayout] || posterLayoutConfigs['6'];
 
-    return (
-        <div className="bg-white min-h-screen text-black">
-            {/* Print Instructions - Hidden when printing */}
-            <div className="print:hidden p-5 bg-gradient-to-r from-blue-50 to-indigo-50 border-b border-blue-200 mb-4 space-y-4">
-                <div className="flex flex-col md:flex-row justify-between items-start md:items-center gap-4">
-                    <div>
-                        <h1 className="text-2xl font-extrabold text-blue-900 tracking-tight">Price & Offer Poster Manager</h1>
-                        <p className="text-sm text-blue-600">Select standard price tag sheets, offer posters, or normal price posters with MRP vs Price savings.</p>
-                    </div>
-                    <div className="grid grid-cols-1 sm:grid-cols-3 gap-2 w-full md:w-auto">
-                        <button
-                            onClick={() => handleModeChange('sheet')}
-                            className={`w-full px-3.5 py-2.5 rounded-xl font-extrabold transition-all shadow-sm text-xs sm:text-sm cursor-pointer flex items-center justify-center gap-2 ${printMode === 'sheet' ? 'bg-primary text-white shadow-green-200 ring-2 ring-emerald-400' : 'bg-white text-gray-700 border border-gray-300 hover:bg-gray-50'}`}
-                        >
-                            <span>🏷️</span> Standard Tag Sheet (A4)
-                        </button>
-                        <button
-                            onClick={() => handleModeChange('poster')}
-                            className={`w-full px-3.5 py-2.5 rounded-xl font-extrabold transition-all shadow-sm text-xs sm:text-sm cursor-pointer flex items-center justify-center gap-2 ${printMode === 'poster' ? 'bg-indigo-600 text-white shadow-indigo-200 ring-2 ring-indigo-400' : 'bg-white text-gray-700 border border-gray-300 hover:bg-gray-50'}`}
-                        >
-                            <span>📢</span> Promotional Poster (A4)
-                        </button>
-                        <button
-                            onClick={() => handleModeChange('normal_poster')}
-                            className={`w-full px-3.5 py-2.5 rounded-xl font-extrabold transition-all shadow-sm text-xs sm:text-sm cursor-pointer flex items-center justify-center gap-2 ${printMode === 'normal_poster' ? 'bg-emerald-600 text-white shadow-emerald-200 ring-2 ring-emerald-400' : 'bg-white text-gray-700 border border-gray-300 hover:bg-gray-50'}`}
-                        >
-                            <span>✨</span> Normal Price Poster (A4)
-                        </button>
-                    </div>
-                </div>
+    const targetA4WidthPx = isPageLandscape ? 1122.52 : 793.70;
+    const targetA4HeightPx = isPageLandscape ? 793.70 : 1122.52;
+    const activePreviewScale = fitPreviewToScreen ? previewScale : 1;
+    const scaledA4WidthPx = Math.round(targetA4WidthPx * activePreviewScale);
+    const scaledA4HeightPx = Math.round(targetA4HeightPx * activePreviewScale);
+    const isPosterMode = printMode === 'poster' || printMode === 'normal_poster';
+    const hasActionableSelection = printMode === 'sheet'
+        ? (selectedProductIds.size > 0 || !showSelectedOnly)
+        : selectedProductIds.size > 0;
 
-                {/* Excel Upload Bar (Product Name & Price Matching) */}
-                <div className="bg-white rounded-2xl border border-emerald-200 shadow-xs p-3.5 sm:p-4 space-y-3">
-                    <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-3">
-                        <div className="flex items-start sm:items-center gap-3">
-                            <div className="w-9 h-9 rounded-xl bg-emerald-50 border border-emerald-200 text-emerald-700 flex items-center justify-center shrink-0">
-                                <FaFileExcel className="w-4 h-4" />
-                            </div>
-                            <div>
-                                <h2 className="text-sm font-extrabold text-gray-900">
-                                    Upload Excel Price List (Product Name, Price &amp; MRP)
-                                </h2>
-                                <p className="text-xs text-gray-500">
-                                    Upload a spreadsheet (.xlsx, .xls, .csv) with Product Name, Price, and optional MRP to match existing products and display them with the new uploaded price and MRP.
-                                </p>
-                            </div>
+    return (
+        <div className="bg-white min-h-screen pb-24 md:pb-8 text-black print:min-h-0 print:pb-0">
+            {/* Print Controls Studio - Hidden when printing */}
+            <div className="print:hidden px-2.5 py-3 sm:p-4 bg-gradient-to-r from-blue-50 to-indigo-50 border-b border-blue-200 mb-3 space-y-3">
+                {/* Top Header + Mode Switcher + Desktop Export Actions */}
+                <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-2.5">
+                    <div className="flex items-center justify-between gap-2">
+                        <div>
+                            <h1 className="text-lg sm:text-2xl font-extrabold text-blue-900 tracking-tight leading-tight">
+                                Print Offers &amp; Posters
+                            </h1>
+                            <p className="text-[11px] sm:text-xs text-blue-700/80 font-medium">
+                                Mobile-first A4 tag sheets &amp; posters. Tap any item to edit.
+                            </p>
                         </div>
 
-                        <div className="flex flex-wrap items-center gap-2 shrink-0">
+                        {/* Quick Excel Status Pill on Mobile */}
+                        {excelUploadResult && (
                             <button
                                 type="button"
-                                onClick={handleDownloadExcelSample}
-                                className="bg-gray-50 hover:bg-gray-100 text-gray-700 border border-gray-300 px-3 py-2 rounded-xl font-bold text-xs transition flex items-center gap-1.5 cursor-pointer"
-                                title="Download sample Excel file with Product Name, Price, and MRP"
+                                onClick={() => setActiveControlTab('excel')}
+                                className="lg:hidden shrink-0 px-2.5 py-1 rounded-full bg-emerald-600 text-white text-[10px] font-extrabold flex items-center gap-1 shadow-xs cursor-pointer"
                             >
-                                <FaDownload className="w-3 h-3 text-gray-500" /> Sample Excel
+                                <FaFileExcel className="w-3 h-3" /> {excelUploadResult.matched.length} Matched
                             </button>
-
-                            <input
-                                ref={excelFileInputRef}
-                                type="file"
-                                accept=".xlsx, .xls, .csv"
-                                onChange={handleExcelPriceUpload}
-                                className="hidden"
-                                id="print-offer-excel-upload"
-                            />
-                            <label
-                                htmlFor="print-offer-excel-upload"
-                                className="bg-emerald-600 hover:bg-emerald-700 text-white px-4 py-2 rounded-xl font-extrabold text-xs shadow-sm transition flex items-center gap-1.5 cursor-pointer"
-                            >
-                                <FaUpload className="w-3 h-3" /> {excelUploadResult ? 'Upload Another Excel' : 'Upload Excel Sheet'}
-                            </label>
-
-                            {excelUploadResult && (
-                                <button
-                                    type="button"
-                                    onClick={handleClearExcelUpload}
-                                    className="bg-red-50 hover:bg-red-100 text-red-600 border border-red-200 px-3 py-2 rounded-xl font-bold text-xs transition flex items-center gap-1.5 cursor-pointer"
-                                    title="Clear uploaded Excel and restore original prices"
-                                >
-                                    <FaUndo className="w-3 h-3" /> Reset Prices
-                                </button>
-                            )}
-                        </div>
+                        )}
                     </div>
 
-                    {excelUploadResult && (
-                        <div className="pt-3 border-t border-gray-150 space-y-3">
-                            <div className="flex flex-col md:flex-row md:items-center justify-between gap-2.5 bg-emerald-50/70 border border-emerald-200 rounded-xl p-3">
-                                <div className="flex flex-wrap items-center gap-2 text-xs">
-                                    <span className="font-extrabold text-gray-800 truncate max-w-[220px]" title={excelUploadResult.fileName}>
-                                        📄 {excelUploadResult.fileName}
-                                    </span>
-                                    <span className="px-2.5 py-0.5 rounded-full font-extrabold bg-emerald-600 text-white flex items-center gap-1">
-                                        <FaCheckCircle className="w-3 h-3" /> {excelUploadResult.matched.length} Matched
-                                    </span>
-                                    {excelUploadResult.unmatched.length > 0 && (
-                                        <span className="px-2.5 py-0.5 rounded-full font-extrabold bg-amber-100 text-amber-800 border border-amber-300 flex items-center gap-1">
-                                            <FaExclamationTriangle className="w-3 h-3" /> {excelUploadResult.unmatched.length} Not Matched
-                                        </span>
-                                    )}
-                                    {excelUploadResult.savedToDb && (
-                                        <span className="px-2.5 py-0.5 rounded-full font-bold bg-blue-100 text-blue-800 border border-blue-200">
-                                            Saved to Database
-                                        </span>
-                                    )}
-                                </div>
-
-                                <div className="flex flex-wrap items-center gap-2">
-                                    {printMode !== 'sheet' && excelUploadResult.matched.length > (parseInt(posterLayout) || 0) && (
-                                        <button
-                                            type="button"
-                                            onClick={() => handleModeChange('sheet')}
-                                            className="bg-indigo-600 hover:bg-indigo-700 text-white px-3 py-1.5 rounded-lg font-bold text-xs transition cursor-pointer"
-                                        >
-                                            Open All {excelUploadResult.matched.length} in Tag Sheet
-                                        </button>
-                                    )}
-                                    {excelUploadResult.matched.length > 0 && !excelUploadResult.savedToDb && (
-                                        <button
-                                            type="button"
-                                            onClick={handleSaveExcelPricesToDb}
-                                            disabled={savingExcelToDb}
-                                            className="bg-blue-600 hover:bg-blue-700 text-white px-3 py-1.5 rounded-lg font-bold text-xs transition flex items-center gap-1.5 cursor-pointer disabled:opacity-50"
-                                        >
-                                            <FaSave className="w-3 h-3" /> {savingExcelToDb ? 'Saving...' : 'Save New Prices to DB'}
-                                        </button>
-                                    )}
-                                    <button
-                                        type="button"
-                                        onClick={() => setShowExcelDetails(prev => !prev)}
-                                        className="bg-white hover:bg-gray-50 text-gray-700 border border-gray-300 px-3 py-1.5 rounded-lg font-bold text-xs transition cursor-pointer"
-                                    >
-                                        {showExcelDetails ? 'Hide Match Details' : 'View Match Details'}
-                                    </button>
-                                </div>
-                            </div>
-
-                            {showExcelDetails && (
-                                <div className="grid grid-cols-1 lg:grid-cols-2 gap-3">
-                                    {/* Matched Products Preview */}
-                                    <div className="border border-gray-200 rounded-xl overflow-hidden bg-white">
-                                        <div className="px-3 py-2 bg-emerald-50 border-b border-emerald-100 text-xs font-extrabold text-emerald-900 flex justify-between items-center">
-                                            <span>Matched Products ({excelUploadResult.matched.length})</span>
-                                            <span className="text-[10px] font-bold text-emerald-700">Displayed with uploaded price</span>
-                                        </div>
-                                        {excelUploadResult.matched.length === 0 ? (
-                                            <p className="p-3 text-xs text-gray-500">No existing products matched the uploaded names.</p>
-                                        ) : (
-                                            <div className="max-h-48 overflow-y-auto divide-y divide-gray-100">
-                                                {excelUploadResult.matched.map((item) => {
-                                                    const previousPrice = printMode === 'poster'
-                                                        ? (item.oldOfferPrice ?? item.oldPrice)
-                                                        : item.oldPrice;
-                                                    return (
-                                                        <div key={item.productId} className="px-3 py-2 flex items-center justify-between gap-2 text-xs">
-                                                            <div className="min-w-0">
-                                                                <p className="font-bold text-gray-900 truncate">{item.productName}</p>
-                                                                {item.excelName.trim().toLowerCase() !== item.productName.trim().toLowerCase() && (
-                                                                    <p className="text-[10px] text-gray-400 truncate">Excel: {item.excelName}</p>
-                                                                )}
-                                                            </div>
-                                                            <div className="flex items-center gap-2 shrink-0 flex-wrap justify-end">
-                                                                {item.newMrp !== null && item.newMrp !== undefined && (
-                                                                    <span className="text-[10px] font-bold text-blue-700 bg-blue-50 px-1.5 py-0.5 rounded">
-                                                                        MRP:{' '}
-                                                                        {item.oldMrp !== null && item.oldMrp !== undefined && item.oldMrp !== item.newMrp && (
-                                                                            <span className="text-gray-400 line-through mr-1">₹{Number(item.oldMrp).toFixed(2)}</span>
-                                                                        )}
-                                                                        ₹{Number(item.newMrp).toFixed(2)}
-                                                                    </span>
-                                                                )}
-                                                                <span className="text-gray-400 line-through">₹{Number(previousPrice || 0).toFixed(2)}</span>
-                                                                <span className="font-extrabold text-emerald-700 bg-emerald-50 px-2 py-0.5 rounded">
-                                                                    ₹{Number(item.newPrice).toFixed(2)}
-                                                                </span>
-                                                            </div>
-                                                        </div>
-                                                    );
-                                                })}
-                                            </div>
-                                        )}
-                                    </div>
-
-                                    {/* Unmatched Rows */}
-                                    <div className="border border-gray-200 rounded-xl overflow-hidden bg-white">
-                                        <div className="px-3 py-2 bg-amber-50 border-b border-amber-100 text-xs font-extrabold text-amber-900 flex justify-between items-center">
-                                            <span>Unmatched / Skipped Rows ({excelUploadResult.unmatched.length})</span>
-                                            <span className="text-[10px] font-bold text-amber-700">Click an item to create product</span>
-                                        </div>
-                                        {excelUploadResult.unmatched.length === 0 ? (
-                                            <p className="p-3 text-xs text-emerald-700 font-semibold">All rows matched existing catalog products!</p>
-                                        ) : (
-                                            <div className="max-h-48 overflow-y-auto divide-y divide-gray-100">
-                                                {excelUploadResult.unmatched.map((item, idx) => (
-                                                    <button
-                                                        type="button"
-                                                        key={`${item.rowNumber}-${idx}`}
-                                                        onClick={() => handleOpenCreateFromUnmatched(item, idx)}
-                                                        className="w-full text-left px-3 py-2 flex items-center justify-between gap-2 text-xs hover:bg-amber-50/70 transition cursor-pointer group"
-                                                        title="Click to create a new product with this name and price"
-                                                    >
-                                                        <div className="min-w-0">
-                                                            <p className="font-bold text-gray-800 group-hover:text-amber-900 truncate">
-                                                                Row {item.rowNumber}: {item.excelName}
-                                                            </p>
-                                                            <p className="text-[10px] text-amber-700">{item.reason}</p>
-                                                        </div>
-                                                        <div className="flex items-center gap-2 shrink-0">
-                                                            {item.mrp !== null && item.mrp !== undefined && (
-                                                                <span className="text-[10px] font-bold text-blue-700 bg-blue-50 px-1.5 py-0.5 rounded">
-                                                                    MRP ₹{Number(item.mrp).toFixed(2)}
-                                                                </span>
-                                                            )}
-                                                            <span className="text-gray-700 font-extrabold">
-                                                                {item.price !== null ? `₹${Number(item.price).toFixed(2)}` : String(item.rawPrice || '-')}
-                                                            </span>
-                                                            <span className="inline-flex items-center gap-1 px-2 py-1 rounded-lg bg-amber-600 group-hover:bg-amber-700 text-white text-[10px] font-extrabold shadow-2xs transition">
-                                                                <FaPlus className="w-2.5 h-2.5" /> Create
-                                                            </span>
-                                                        </div>
-                                                    </button>
-                                                ))}
-                                            </div>
-                                        )}
-                                    </div>
-                                </div>
-                            )}
-                        </div>
-                    )}
+                    {/* 3-Tab Print Mode Switcher */}
+                    <div className="grid grid-cols-3 gap-1.5 w-full lg:w-auto">
+                        <button
+                            type="button"
+                            onClick={() => handleModeChange('sheet')}
+                            className={`px-2 sm:px-3.5 py-2.5 rounded-xl font-extrabold transition-all shadow-xs text-[11px] sm:text-xs cursor-pointer flex items-center justify-center gap-1.5 ${printMode === 'sheet' ? 'bg-primary text-white ring-2 ring-emerald-400' : 'bg-white text-gray-700 border border-gray-300 hover:bg-gray-50'}`}
+                        >
+                            <span>🏷️</span>
+                            <span className="truncate">Tag Sheets</span>
+                        </button>
+                        <button
+                            type="button"
+                            onClick={() => handleModeChange('poster')}
+                            className={`px-2 sm:px-3.5 py-2.5 rounded-xl font-extrabold transition-all shadow-xs text-[11px] sm:text-xs cursor-pointer flex items-center justify-center gap-1.5 ${printMode === 'poster' ? 'bg-indigo-600 text-white ring-2 ring-indigo-400' : 'bg-white text-gray-700 border border-gray-300 hover:bg-gray-50'}`}
+                        >
+                            <span>📢</span>
+                            <span className="truncate">Offer Poster</span>
+                        </button>
+                        <button
+                            type="button"
+                            onClick={() => handleModeChange('normal_poster')}
+                            className={`px-2 sm:px-3.5 py-2.5 rounded-xl font-extrabold transition-all shadow-xs text-[11px] sm:text-xs cursor-pointer flex items-center justify-center gap-1.5 ${printMode === 'normal_poster' ? 'bg-emerald-600 text-white ring-2 ring-emerald-400' : 'bg-white text-gray-700 border border-gray-300 hover:bg-gray-50'}`}
+                        >
+                            <span>✨</span>
+                            <span className="truncate">Price Poster</span>
+                        </button>
+                    </div>
                 </div>
 
-                {/* Configurations Panel depending on Mode */}
-                {printMode === 'sheet' ? (
-                    <div className="space-y-4 bg-white p-3.5 sm:p-5 rounded-2xl border border-gray-200 shadow-xs">
-                        {/* Top Config Row: Layout & Quick Settings */}
-                        <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-3 pb-3 border-b border-gray-150">
-                            {/* Layout Selection */}
-                            <div className="space-y-1.5">
-                                <label className="block text-[10px] font-extrabold uppercase text-gray-500 tracking-wider">
-                                    Sheet Layout & Tag Grid
-                                </label>
-                                <div className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-5 xl:grid-cols-9 gap-1.5">
-                                    {SHEET_LAYOUT_OPTIONS.map((opt) => (
-                                        <button
-                                            key={opt.id}
-                                            type="button"
-                                            onClick={() => setLayout(opt.id)}
-                                            className={`px-3 py-2 rounded-xl font-bold text-xs transition-all shadow-xs cursor-pointer flex flex-col items-center justify-center text-center ${layout === opt.id ? 'bg-primary text-white shadow-green-200 ring-2 ring-emerald-400' : 'bg-gray-50 text-gray-700 border border-gray-200 hover:bg-gray-100'}`}
-                                        >
-                                            <span className="leading-tight">{opt.title}</span>
-                                            <span className="text-[10px] opacity-80">{opt.subtitle}</span>
-                                        </button>
-                                    ))}
-                                </div>
-                            </div>
-
-                            {/* View Filter Mode Pill & Action Buttons */}
-                            <div className="flex flex-wrap items-center gap-2 pt-1 lg:pt-0">
-                                {/* Print Mode: Selected vs All */}
-                                <div className="flex items-center bg-gray-100 p-1 rounded-xl">
-                                    <button
-                                        type="button"
-                                        onClick={() => setShowSelectedOnly(true)}
-                                        className={`px-3 py-1.5 rounded-lg text-xs font-bold transition flex items-center gap-1.5 cursor-pointer ${
-                                            showSelectedOnly 
-                                                ? 'bg-emerald-600 text-white shadow-sm' 
-                                                : 'text-gray-600 hover:text-gray-900'
-                                        }`}
-                                    >
-                                        <span>🏷️ Selected Tags</span>
-                                        <span className={`px-1.5 py-0.2 rounded-full text-[10px] font-black ${
-                                            showSelectedOnly ? 'bg-white text-emerald-800' : 'bg-gray-200 text-gray-700'
-                                        }`}>
-                                            {selectedProductIds.size}
-                                        </span>
-                                    </button>
-                                    <button
-                                        type="button"
-                                        onClick={() => setShowSelectedOnly(false)}
-                                        className={`px-3 py-1.5 rounded-lg text-xs font-bold transition flex items-center gap-1.5 cursor-pointer ${
-                                            !showSelectedOnly 
-                                                ? 'bg-emerald-600 text-white shadow-sm' 
-                                                : 'text-gray-600 hover:text-gray-900'
-                                        }`}
-                                    >
-                                        <span>📄 All Catalog Tags</span>
-                                        <span className={`px-1.5 py-0.2 rounded-full text-[10px] font-black ${
-                                            !showSelectedOnly ? 'bg-white text-emerald-800' : 'bg-gray-200 text-gray-700'
-                                        }`}>
-                                            {(normalProducts.length > 0 ? normalProducts : products).length}
-                                        </span>
-                                    </button>
-                                </div>
-
-                                <div className="flex items-center gap-2">
-                                    <button
-                                        type="button"
-                                        onClick={handleSaveAllAsPng}
-                                        disabled={saving}
-                                        className="bg-purple-600 hover:bg-purple-700 text-white px-3.5 py-2 rounded-xl font-bold text-xs shadow-sm transition cursor-pointer disabled:opacity-50 flex items-center gap-1.5"
-                                        title={sheetPagesCount > 1 ? `Save all ${sheetPagesCount} tag sheets as PNG files` : 'Save as PNG'}
-                                    >
-                                        {saving ? (
-                                            <>
-                                                <span className="inline-block animate-spin">⏳</span>
-                                                <span>{savingProgress || 'Saving...'}</span>
-                                            </>
-                                        ) : (
-                                            <>
-                                                <span>💾</span>
-                                                <span>
-                                                    {sheetPagesCount > 1 
-                                                        ? `Save All PNG (${sheetPagesCount} Sheets)` 
-                                                        : 'Save PNG'}
-                                                </span>
-                                            </>
-                                        )}
-                                    </button>
-                                    <button
-                                        type="button"
-                                        onClick={() => window.print()}
-                                        className="bg-blue-600 hover:bg-blue-700 text-white px-4 py-2 rounded-xl font-bold text-xs shadow-sm transition cursor-pointer"
-                                    >
-                                        Print PDF
-                                    </button>
-                                </div>
-                            </div>
-                        </div>
-
-                        {/* Middle Controls: Display options & Logo */}
-                        <div className="flex flex-wrap items-center justify-between gap-3 text-xs">
-                            <div className="flex flex-wrap items-center gap-2 sm:gap-3">
-                                <label className="flex items-center gap-2 font-bold text-xs text-gray-700 bg-gray-50 border border-gray-250 px-3 py-1.5 rounded-xl cursor-pointer hover:bg-gray-100 transition select-none">
-                                    <input
-                                        type="checkbox"
-                                        checked={showProductImages}
-                                        onChange={(e) => setShowProductImages(e.target.checked)}
-                                        className="w-4 h-4 text-primary rounded accent-primary cursor-pointer"
-                                    />
-                                    <span>Show Images</span>
-                                </label>
-
-                                <label className="flex items-center gap-2 font-bold text-xs text-gray-700 bg-gray-50 border border-gray-250 px-3 py-1.5 rounded-xl cursor-pointer hover:bg-gray-100 transition select-none">
-                                    <input
-                                        type="checkbox"
-                                        checked={showBadges}
-                                        onChange={(e) => setShowBadges(e.target.checked)}
-                                        className="w-4 h-4 text-primary rounded accent-primary cursor-pointer"
-                                    />
-                                    <span>Show % OFF Badge</span>
-                                </label>
-
-                                {/* Show / Hide MRP Toggle */}
-                                <div className="inline-flex items-center bg-gray-100 p-0.5 rounded-xl border border-gray-250 select-none">
-                                    <button
-                                        type="button"
-                                        onClick={() => setShowMrp(true)}
-                                        className={`px-2.5 py-1 rounded-lg text-xs font-bold transition cursor-pointer ${
-                                            showMrp
-                                                ? 'bg-emerald-600 text-white shadow-xs'
-                                                : 'text-gray-600 hover:text-gray-900'
-                                        }`}
-                                    >
-                                        Show MRP
-                                    </button>
-                                    <button
-                                        type="button"
-                                        onClick={() => setShowMrp(false)}
-                                        className={`px-2.5 py-1 rounded-lg text-xs font-bold transition cursor-pointer ${
-                                            !showMrp
-                                                ? 'bg-red-600 text-white shadow-xs'
-                                                : 'text-gray-600 hover:text-gray-900'
-                                        }`}
-                                    >
-                                        Hide MRP
-                                    </button>
-                                </div>
-
-                                {/* Tag Logo Customizer */}
-                                <div className="flex items-center gap-1.5">
-                                    <input 
-                                        type="file" 
-                                        accept="image/*" 
-                                        onChange={handleLogoUpload}
-                                        className="hidden" 
-                                        id="sheet-logo-file-input"
-                                    />
-                                    <label 
-                                        htmlFor="sheet-logo-file-input" 
-                                        className="bg-gray-50 border border-gray-250 hover:bg-gray-100 text-gray-700 py-1.5 px-3 rounded-xl font-bold text-xs cursor-pointer shadow-xs transition flex items-center gap-1.5 select-none"
-                                        title="Upload custom logo for tag headers"
-                                    >
-                                        <FaImage /> {logoImage ? 'Change Logo' : 'Upload Logo'}
-                                    </label>
-                                    {logoImage && (
-                                        <button
-                                            type="button"
-                                            onClick={handleRemoveLogo}
-                                            className="bg-red-50 text-red-600 border border-red-200 hover:bg-red-100 py-1.5 px-2.5 rounded-xl font-bold text-xs transition cursor-pointer select-none"
-                                        >
-                                            Reset
-                                        </button>
-                                    )}
-                                </div>
-                            </div>
-                            <span className="text-[11px] text-gray-500 hidden sm:inline-block">
-                                💡 Tip: Tap any card to edit price, unit, MRP, or image
+                {/* Active Excel Summary Strip (Visible across tabs when an Excel file is loaded) */}
+                {excelUploadResult && activeControlTab !== 'excel' && (
+                    <div className="flex flex-wrap items-center justify-between gap-2 bg-emerald-50 border border-emerald-200 rounded-xl px-3 py-2 text-xs">
+                        <div className="flex flex-wrap items-center gap-2 min-w-0">
+                            <span className="font-extrabold text-emerald-900 truncate max-w-[160px] sm:max-w-[260px]">
+                                📄 {excelUploadResult.fileName}
                             </span>
+                            <span className="px-2 py-0.5 rounded-full font-extrabold bg-emerald-600 text-white text-[10px]">
+                                {excelUploadResult.matched.length} Matched
+                            </span>
+                            {excelUploadResult.unmatched.length > 0 && (
+                                <span className="px-2 py-0.5 rounded-full font-extrabold bg-amber-100 text-amber-800 border border-amber-300 text-[10px]">
+                                    {excelUploadResult.unmatched.length} Unmatched
+                                </span>
+                            )}
                         </div>
+                        <div className="flex items-center gap-2">
+                            <button
+                                type="button"
+                                onClick={() => setActiveControlTab('excel')}
+                                className="text-[11px] font-extrabold text-emerald-800 hover:underline cursor-pointer"
+                            >
+                                Manage Excel
+                            </button>
+                            <button
+                                type="button"
+                                onClick={handleClearExcelUpload}
+                                className="text-[11px] font-bold text-red-600 hover:underline cursor-pointer"
+                            >
+                                Reset
+                            </button>
+                        </div>
+                    </div>
+                )}
 
-                        {/* PRODUCT / TAG PICKER TRAY (ALWAYS VISIBLE & MOBILE FIRST - JUST LIKE NORMAL PRICE POSTER) */}
-                        <div className="space-y-3 pt-3 border-t border-gray-150 bg-emerald-50/40 -mx-3.5 sm:-mx-5 -mb-3.5 sm:-mb-5 p-3.5 sm:p-4 rounded-b-2xl border-t border-emerald-100">
-                            {/* Saved Selections Preset Row for Sheet Mode */}
-                            <div className="flex flex-col sm:flex-row justify-between items-start sm:items-center gap-2.5 bg-emerald-100/70 p-2.5 rounded-xl border border-emerald-300">
-                                <div className="flex items-center gap-2 flex-wrap w-full sm:w-auto">
-                                    <span className="text-xs font-black uppercase text-emerald-900 flex items-center gap-1.5">
-                                        <FaBookmark className="text-emerald-700 text-xs" /> Saved Selections:
-                                    </span>
-                                    <select
-                                        value={activePresetId}
-                                        onChange={(e) => handleSelectPreset(e.target.value)}
-                                        className="bg-white border border-emerald-400 text-gray-900 text-xs font-bold rounded-lg px-2.5 py-1.5 focus:outline-none focus:ring-2 focus:ring-emerald-500 cursor-pointer shadow-xs flex-1 sm:flex-initial"
-                                    >
-                                        <option value="">-- Load Saved Selection --</option>
-                                        {savedSelections.map((sel) => (
-                                            <option key={sel.id} value={sel.id}>
-                                                {sel.name} ({sel.productIds.length} items{sel.layout ? `, ${sel.layout}` : (sel.posterLayout ? `, ${sel.posterLayout}-Grid` : '')})
-                                            </option>
-                                        ))}
-                                    </select>
-                                    
-                                    {activePresetId && (
-                                        <button
-                                            type="button"
-                                            onClick={(e) => handleDeletePreset(e, activePresetId)}
-                                            className="text-xs text-red-600 hover:text-red-800 font-bold flex items-center gap-1 px-2.5 py-1 bg-red-50 hover:bg-red-100 rounded-lg border border-red-200 transition cursor-pointer"
-                                            title="Delete this saved preset"
-                                        >
-                                            <FaTrash className="text-[10px]" /> Delete
-                                        </button>
-                                    )}
-                                </div>
+                {/* Studio Navigation Tabs (Keeps Mobile Clean & Easy without Endless Scrolling) */}
+                <div className="bg-white rounded-2xl border border-gray-200 shadow-xs overflow-hidden">
+                    <div className="grid grid-cols-3 border-b border-gray-200 bg-gray-50/80 p-1 gap-1">
+                        <button
+                            type="button"
+                            onClick={() => setActiveControlTab('products')}
+                            className={`py-2 px-2 rounded-xl text-xs font-extrabold flex items-center justify-center gap-1.5 transition cursor-pointer ${
+                                activeControlTab === 'products'
+                                    ? 'bg-white text-gray-900 shadow-sm border border-gray-200'
+                                    : 'text-gray-600 hover:text-gray-900'
+                            }`}
+                        >
+                            <FaBoxOpen className="text-emerald-600 text-xs shrink-0" />
+                            <span className="sm:hidden">Items</span>
+                            <span className="hidden sm:inline">Layout &amp; Items</span>
+                            <span className="px-1.5 py-0.5 rounded-full text-[10px] font-black bg-emerald-100 text-emerald-800">
+                                {isPosterMode ? `${selectedProductIds.size}/${totalRequired}` : selectedProductIds.size}
+                            </span>
+                        </button>
+                        <button
+                            type="button"
+                            onClick={() => setActiveControlTab('design')}
+                            className={`py-2 px-2 rounded-xl text-xs font-extrabold flex items-center justify-center gap-1.5 transition cursor-pointer ${
+                                activeControlTab === 'design'
+                                    ? 'bg-white text-gray-900 shadow-sm border border-gray-200'
+                                    : 'text-gray-600 hover:text-gray-900'
+                            }`}
+                        >
+                            <FaSlidersH className="text-indigo-600 text-xs shrink-0" />
+                            <span className="sm:hidden">Design</span>
+                            <span className="hidden sm:inline">Design &amp; Text</span>
+                        </button>
+                        <button
+                            type="button"
+                            onClick={() => setActiveControlTab('excel')}
+                            className={`py-2 px-2 rounded-xl text-xs font-extrabold flex items-center justify-center gap-1.5 transition cursor-pointer ${
+                                activeControlTab === 'excel'
+                                    ? 'bg-white text-gray-900 shadow-sm border border-gray-200'
+                                    : 'text-gray-600 hover:text-gray-900'
+                            }`}
+                        >
+                            <FaFileExcel className="text-emerald-600 text-xs shrink-0" />
+                            <span className="sm:hidden">Excel</span>
+                            <span className="hidden sm:inline">Excel Import</span>
+                            {excelUploadResult && (
+                                <span className="w-2 h-2 rounded-full bg-emerald-500 shrink-0" />
+                            )}
+                        </button>
+                    </div>
 
-                                <div className="flex items-center gap-2 w-full sm:w-auto justify-end">
-                                    <button
-                                        type="button"
-                                        onClick={handleOpenSaveModal}
-                                        disabled={selectedProductIds.size === 0}
-                                        className="text-xs bg-emerald-700 hover:bg-emerald-800 text-white font-extrabold px-3.5 py-1.5 rounded-xl shadow-xs transition flex items-center gap-1.5 cursor-pointer disabled:opacity-40 disabled:cursor-not-allowed active:scale-95 w-full sm:w-auto justify-center"
-                                        title="Save current tag selection preset"
-                                    >
-                                        <FaSave className="text-xs" /> Save Current Selection ({selectedProductIds.size})
-                                    </button>
-                                </div>
-                            </div>
+                    {/* TAB 1: LAYOUT & PRODUCTS */}
+                    {activeControlTab === 'products' && (
+                        <div className="p-3 sm:p-4 space-y-3.5">
+                            {printMode === 'sheet' ? (
+                                <>
+                                    {/* Sheet Grid Layout Selector */}
+                                    <div className="space-y-2">
+                                        <div className="flex items-center justify-between gap-2 flex-wrap">
+                                            <label className="text-[10px] font-extrabold uppercase text-gray-500 tracking-wider">
+                                                Sheet Orientation &amp; Tag Grid
+                                            </label>
+                                            <span className="text-[10px] font-bold px-2 py-0.5 rounded-full bg-slate-100 text-slate-700 border border-slate-200">
+                                                {isSheetLandscape ? '🖼️ A4 Landscape (297×210mm)' : '📄 A4 Portrait (210×297mm)'}
+                                            </span>
+                                        </div>
+                                        <div className="grid grid-cols-3 sm:grid-cols-5 xl:grid-cols-9 gap-1.5">
+                                            {SHEET_LAYOUT_OPTIONS.map((opt) => (
+                                                <button
+                                                    key={opt.id}
+                                                    type="button"
+                                                    onClick={() => setLayout(opt.id)}
+                                                    className={`px-2 py-2 rounded-xl font-bold text-[11px] sm:text-xs transition-all cursor-pointer flex flex-col items-center justify-center text-center min-h-[46px] ${layout === opt.id ? 'bg-primary text-white shadow-sm ring-2 ring-emerald-400' : 'bg-gray-50 text-gray-700 border border-gray-200 hover:bg-gray-100'}`}
+                                                >
+                                                    <span className="leading-tight font-extrabold">{opt.title}</span>
+                                                    <span className="text-[9.5px] opacity-85">{opt.subtitle}</span>
+                                                </button>
+                                            ))}
+                                        </div>
+                                    </div>
 
-                            <div className="flex flex-col sm:flex-row justify-between items-start sm:items-center gap-2">
-                                <div className="flex items-center gap-2 flex-wrap">
-                                    <span className="text-xs font-black uppercase text-emerald-900 tracking-wider flex items-center gap-1">
-                                        <span>🏷️</span> Select Tags to Print
-                                    </span>
-                                    <span className="text-xs px-2.5 py-0.5 rounded-full font-extrabold bg-emerald-100 text-emerald-800 border border-emerald-300 shadow-xs">
-                                        {selectedProductIds.size} Selected
-                                    </span>
-                                    <span className="text-[11px] text-gray-500 font-bold">
-                                        ({sheetItemsPerPage} tags per sheet)
-                                    </span>
-                                </div>
-
-                                <div className="flex flex-wrap items-center gap-2 w-full sm:w-auto">
-                                    {/* Search Bar Input */}
-                                    <div className="relative flex-1 sm:w-72 w-full">
-                                        <input
-                                            type="text"
-                                            value={searchTerm}
-                                            onChange={(e) => setSearchTerm(e.target.value)}
-                                            placeholder="Search tags by name, brand..."
-                                            className="w-full bg-white border border-gray-300 rounded-xl pl-8 pr-7 py-2 text-xs font-bold text-gray-800 placeholder-gray-400 focus:outline-none focus:border-emerald-500 focus:ring-1 focus:ring-emerald-500 shadow-xs"
-                                        />
-                                        <FaSearch className="absolute left-2.5 top-1/2 -translate-y-1/2 text-gray-400 text-xs pointer-events-none" />
-                                        {searchTerm && (
+                                    {/* Selected vs All Catalog Toggle & Saved Presets */}
+                                    <div className="flex flex-col sm:flex-row justify-between items-stretch sm:items-center gap-2 bg-emerald-50/70 p-2.5 rounded-xl border border-emerald-200">
+                                        <div className="grid grid-cols-2 sm:inline-flex items-center bg-white p-1 rounded-xl border border-emerald-200">
                                             <button
                                                 type="button"
-                                                onClick={() => setSearchTerm('')}
-                                                className="absolute right-2.5 top-1/2 -translate-y-1/2 text-gray-400 hover:text-gray-600 text-xs font-bold p-0.5"
+                                                onClick={() => setShowSelectedOnly(true)}
+                                                className={`px-2.5 py-1.5 rounded-lg text-xs font-bold transition flex items-center justify-center gap-1.5 cursor-pointer ${
+                                                    showSelectedOnly
+                                                        ? 'bg-emerald-600 text-white shadow-xs'
+                                                        : 'text-gray-600 hover:text-gray-900'
+                                                }`}
                                             >
-                                                <FaTimes />
+                                                <span>🏷️ Selected</span>
+                                                <span className={`px-1.5 rounded-full text-[10px] font-black ${
+                                                    showSelectedOnly ? 'bg-white text-emerald-800' : 'bg-gray-100 text-gray-700'
+                                                }`}>
+                                                    {selectedProductIds.size}
+                                                </span>
                                             </button>
-                                        )}
-                                    </div>
-
-                                    <div className="flex items-center gap-1.5 w-full sm:w-auto justify-end">
-                                        <button 
-                                            type="button"
-                                            onClick={autoSelectSheetProducts} 
-                                            className="text-[11px] bg-white hover:bg-emerald-50 text-emerald-800 font-extrabold px-3 py-2 rounded-xl border border-emerald-300 shadow-xs cursor-pointer transition active:scale-95 flex items-center gap-1"
-                                            title={`Auto-select first ${sheetItemsPerPage} products`}
-                                        >
-                                            ⚡ Auto-fill {sheetItemsPerPage}
-                                        </button>
-                                        {searchTerm && selectableProducts.length > 0 && (
-                                            <button 
+                                            <button
                                                 type="button"
-                                                onClick={selectVisibleSheetProducts} 
-                                                className="text-[11px] bg-emerald-600 hover:bg-emerald-700 text-white font-extrabold px-3 py-2 rounded-xl shadow-xs cursor-pointer transition active:scale-95"
+                                                onClick={() => setShowSelectedOnly(false)}
+                                                className={`px-2.5 py-1.5 rounded-lg text-xs font-bold transition flex items-center justify-center gap-1.5 cursor-pointer ${
+                                                    !showSelectedOnly
+                                                        ? 'bg-emerald-600 text-white shadow-xs'
+                                                        : 'text-gray-600 hover:text-gray-900'
+                                                }`}
                                             >
-                                                + Add Visible ({selectableProducts.length})
+                                                <span>📄 All Items</span>
+                                                <span className={`px-1.5 rounded-full text-[10px] font-black ${
+                                                    !showSelectedOnly ? 'bg-white text-emerald-800' : 'bg-gray-100 text-gray-700'
+                                                }`}>
+                                                    {(normalProducts.length > 0 ? normalProducts : products).length}
+                                                </span>
                                             </button>
-                                        )}
-                                        <button 
-                                            type="button"
-                                            onClick={clearProductSelection} 
-                                            disabled={selectedProductIds.size === 0}
-                                            className="text-[11px] bg-red-50 hover:bg-red-100 text-red-600 font-bold px-3 py-2 rounded-xl border border-red-200 cursor-pointer disabled:opacity-40 disabled:cursor-not-allowed transition active:scale-95"
-                                        >
-                                            Clear All
-                                        </button>
-                                    </div>
-                                </div>
-                            </div>
+                                        </div>
 
-                            {/* SELECTED TAGS CHIPS TRAY: Shows all currently selected items so they never disappear */}
-                            {selectedProductIds.size > 0 && (
-                                <div className="space-y-1 bg-white/80 p-2.5 rounded-xl border border-emerald-200/80">
-                                    <div className="flex items-center justify-between text-[11px] font-bold text-emerald-900 pb-1 flex-wrap gap-2">
-                                        <span>Currently Selected Tags ({selectedProductIds.size}):</span>
-                                        <div className="flex items-center gap-3">
+                                        {/* Saved Presets */}
+                                        <div className="flex items-center gap-1.5 flex-wrap">
+                                            <select
+                                                value={activePresetId}
+                                                onChange={(e) => handleSelectPreset(e.target.value)}
+                                                className="bg-white border border-emerald-300 text-gray-900 text-xs font-bold rounded-xl px-2.5 py-2 focus:outline-none focus:ring-2 focus:ring-emerald-500 cursor-pointer flex-1 sm:flex-initial min-w-[140px]"
+                                            >
+                                                <option value="">-- Saved Presets --</option>
+                                                {savedSelections.map((sel) => (
+                                                    <option key={sel.id} value={sel.id}>
+                                                        {sel.name} ({sel.productIds.length})
+                                                    </option>
+                                                ))}
+                                            </select>
+                                            {activePresetId && (
+                                                <button
+                                                    type="button"
+                                                    onClick={(e) => handleDeletePreset(e, activePresetId)}
+                                                    className="text-xs text-red-600 hover:bg-red-100 font-bold px-2.5 py-2 bg-red-50 rounded-xl border border-red-200 transition cursor-pointer"
+                                                    title="Delete preset"
+                                                >
+                                                    <FaTrash className="text-[11px]" />
+                                                </button>
+                                            )}
                                             <button
                                                 type="button"
                                                 onClick={handleOpenSaveModal}
-                                                className="text-emerald-700 hover:text-emerald-900 underline font-extrabold flex items-center gap-1 cursor-pointer"
+                                                disabled={selectedProductIds.size === 0}
+                                                className="text-xs bg-emerald-700 hover:bg-emerald-800 text-white font-extrabold px-3 py-2 rounded-xl shadow-xs transition flex items-center gap-1.5 cursor-pointer disabled:opacity-40"
                                             >
-                                                <FaSave className="text-[10px]" /> Save this selection
+                                                <FaSave className="text-xs" /> Save ({selectedProductIds.size})
                                             </button>
-                                            <span className="text-[10px] text-gray-500">Tap ✕ to remove any tag</span>
                                         </div>
                                     </div>
-                                    <div className="flex items-center gap-1.5 overflow-x-auto pb-1 scrollbar-thin">
-                                        {(normalProducts.length > 0 ? normalProducts : products)
-                                            .filter(p => selectedProductIds.has(p.id))
-                                            .map(p => {
-                                                const sellingPrice = (p.price !== undefined && p.price !== null && parseFloat(p.price) > 0)
-                                                    ? parseFloat(p.price)
-                                                    : ((p.offerPrice !== undefined && p.offerPrice !== null && parseFloat(p.offerPrice) > 0)
-                                                        ? parseFloat(p.offerPrice)
-                                                        : (parseFloat(p.mrp) || 0));
-                                                return (
-                                                    <div 
-                                                        key={`sel-chip-${p.id}`}
-                                                        className="flex-shrink-0 flex items-center gap-1.5 bg-emerald-100/90 border border-emerald-300 text-emerald-950 px-2 py-1 rounded-lg text-xs font-bold shadow-xs select-none"
-                                                    >
-                                                        <div className="w-4 h-4 bg-white rounded overflow-hidden flex-shrink-0 border border-emerald-200">
-                                                            <img src={getProxiedImageUrl(p.image)} alt="" className="w-full h-full object-contain" />
-                                                        </div>
-                                                        <span className="max-w-[120px] truncate leading-tight">{p.name}</span>
-                                                        <span className="text-emerald-700 font-black text-[11px]">₹{Number(sellingPrice).toFixed(2)}</span>
-                                                        <button
-                                                            type="button"
-                                                            onClick={(e) => {
-                                                                e.stopPropagation();
-                                                                toggleProductSelection(p.id);
-                                                            }}
-                                                            className="text-emerald-800 hover:text-red-600 p-0.5 rounded cursor-pointer transition ml-0.5"
-                                                            title="Remove tag"
-                                                        >
-                                                            <FaTimes className="text-[9px]" />
-                                                        </button>
-                                                    </div>
-                                                );
-                                            })
-                                        }
-                                    </div>
-                                </div>
-                            )}
-
-                            {/* SELECTABLE PRODUCTS CAROUSEL / CARDS */}
-                            <div className="flex gap-2.5 overflow-x-auto pb-2 scrollbar-thin pt-1">
-                                {selectableProducts.length === 0 ? (
-                                    <div className="w-full text-center py-4 px-3 bg-white rounded-xl border border-dashed border-gray-300">
-                                        <p className="text-xs text-gray-500 font-bold">
-                                            No products found matching &quot;{searchTerm}&quot;
-                                        </p>
-                                        <button
-                                            type="button"
-                                            onClick={() => setSearchTerm('')}
-                                            className="mt-2 text-[11px] text-emerald-700 hover:text-emerald-900 font-extrabold underline cursor-pointer"
-                                        >
-                                            Clear search to browse all products
-                                        </button>
-                                    </div>
-                                ) : (
-                                    selectableProducts.map(p => {
-                                        const isSelected = selectedProductIds.has(p.id);
-                                        const sellingPrice = (p.price !== undefined && p.price !== null && parseFloat(p.price) > 0)
-                                            ? parseFloat(p.price)
-                                            : ((p.offerPrice !== undefined && p.offerPrice !== null && parseFloat(p.offerPrice) > 0)
-                                                ? parseFloat(p.offerPrice)
-                                                : (parseFloat(p.mrp) || 0));
-                                        return (
-                                            <button
-                                                key={`sheet-picker-${p.id}`}
-                                                type="button"
-                                                onClick={() => toggleProductSelection(p.id)}
-                                                className={`flex-shrink-0 flex items-center gap-2 p-2 rounded-xl border-2 transition-all relative text-left w-44 sm:w-48 cursor-pointer select-none active:scale-98 ${
-                                                    isSelected 
-                                                        ? 'border-emerald-600 bg-emerald-50/90 shadow-sm ring-1 ring-emerald-500' 
-                                                        : 'border-gray-200 bg-white hover:border-gray-300 hover:shadow-xs'
-                                                }`}
-                                            >
-                                                <div 
-                                                    onClick={(e) => handleOpenEditModal(e, p)}
-                                                    className="relative w-10 h-10 bg-gray-50 rounded-lg overflow-hidden border border-gray-200 flex-shrink-0 cursor-pointer group/pickerImg"
-                                                    title="Click to edit image, price & MRP"
-                                                >
-                                                    <img src={getProxiedImageUrl(p.image)} className="w-full h-full object-contain" alt="" />
-                                                    <div className="absolute inset-0 bg-black/40 opacity-0 group-hover/pickerImg:opacity-100 transition-opacity flex items-center justify-center text-white text-[9px]">
-                                                        <FaPencilAlt />
-                                                    </div>
-                                                </div>
-                                                <div className="min-w-0 flex-1">
-                                                    <p className="text-[11px] font-bold text-gray-900 truncate leading-tight">{p.name}</p>
-                                                    <div className="flex items-center gap-1 mt-0.5">
-                                                        <span className="text-[11px] text-emerald-700 font-black">₹{Number(sellingPrice).toFixed(2)}</span>
-                                                        <span className="text-[9px] text-gray-400 font-bold">/ {p.unit || 'KG'}</span>
-                                                    </div>
-                                                </div>
-                                                {isSelected ? (
-                                                    <span className="absolute top-1.5 right-1.5 bg-emerald-600 text-white rounded-full p-0.5 text-[8px] w-4 h-4 flex items-center justify-center font-black shadow-xs">
-                                                        <FaCheck />
-                                                    </span>
-                                                ) : (
-                                                    <span className="absolute top-1.5 right-1.5 text-gray-300 text-[10px] opacity-0 group-hover:opacity-100">
-                                                        +
-                                                    </span>
-                                                )}
-                                            </button>
-                                        );
-                                    })
-                                )}
-                            </div>
-                        </div>
-                    </div>
-                ) : (
-                    <div className="space-y-4 bg-white p-4 rounded-xl border border-gray-200">
-                        {/* Poster Config Options (Shared for Promotional Offer & Normal Price Posters) */}
-                        <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-6 gap-5 pb-4 border-b border-gray-150">
-                            {/* Orientation Selector */}
-                            <div className="space-y-1.5">
-                                <label className="block text-[10px] font-extrabold uppercase text-gray-500 tracking-wider">
-                                    Poster Orientation
-                                </label>
-                                <div className="grid grid-cols-2 gap-1.5 bg-gray-100 p-1 rounded-lg">
-                                    <button
-                                        type="button"
-                                        onClick={() => handleOrientationChange('portrait')}
-                                        className={`py-1.5 px-1.5 text-xs font-bold rounded-md transition cursor-pointer flex items-center justify-center gap-1 ${
-                                            !isLandscapePoster 
-                                                ? (printMode === 'normal_poster' ? 'bg-emerald-600 text-white shadow-sm' : 'bg-indigo-650 text-white shadow-sm') 
-                                                : 'text-gray-700 hover:text-gray-900 hover:bg-gray-200'
-                                        }`}
-                                    >
-                                        <span>📄</span> Portrait
-                                    </button>
-                                    <button
-                                        type="button"
-                                        onClick={() => handleOrientationChange('landscape')}
-                                        className={`py-1.5 px-1.5 text-xs font-bold rounded-md transition cursor-pointer flex items-center justify-center gap-1 ${
-                                            isLandscapePoster 
-                                                ? (printMode === 'normal_poster' ? 'bg-emerald-600 text-white shadow-sm' : 'bg-indigo-650 text-white shadow-sm') 
-                                                : 'text-gray-700 hover:text-gray-900 hover:bg-gray-200'
-                                        }`}
-                                    >
-                                        <span>🖼️</span> Landscape
-                                    </button>
-                                </div>
-                            </div>
-
-                            {/* Layout Selection */}
-                            <div className="space-y-2 lg:col-span-2">
-                                <label className="block text-xs font-extrabold uppercase text-gray-500 tracking-wider">
-                                    {isLandscapePoster ? 'Grid Layout (A4 Landscape)' : 'Grid Layout (A4 Portrait)'}
-                                </label>
-                                <div className="flex flex-wrap gap-1.5">
-                                    {(isLandscapePoster ? [
-                                        { id: '4', label: '4 Items (2×2)' },
-                                        { id: '6', label: '6 Items (3×2)' },
-                                        { id: '8', label: '8 Items (4×2)' },
-                                        { id: '12', label: '12 Items (4×3)' },
-                                        { id: '2', label: '2 Items (2×1)' },
-                                        { id: '3', label: '3 Items (3×1)' },
-                                        { id: '1', label: '1 Item' },
-                                        { id: '16', label: '16 Items' }
-                                    ] : [
-                                        { id: '4', label: '4 Items (2×2)' },
-                                        { id: '6', label: '6 Items (2×3)' },
-                                        { id: '8', label: '8 Items (2×4)' },
-                                        { id: '12', label: '12 Items (3×4)' },
-                                        { id: '1', label: '1 Item' },
-                                        { id: '2_portrait', label: '2 Portrait' },
-                                        { id: '16', label: '16 Items' }
-                                    ]).map(item => (
-                                        <button
-                                            key={item.id}
-                                            onClick={() => handlePosterLayoutChange(item.id)}
-                                            className={`flex-1 min-w-[55px] py-2 px-1 rounded-lg font-bold text-xs transition-all border cursor-pointer ${
-                                                posterLayout === item.id 
-                                                    ? (printMode === 'normal_poster' ? 'bg-emerald-600 text-white border-transparent shadow-sm' : 'bg-indigo-650 text-white border-transparent shadow-sm') 
-                                                    : 'bg-gray-50 text-gray-700 border-gray-300 hover:bg-gray-100'
-                                            }`}
-                                        >
-                                            {item.label}
-                                        </button>
-                                    ))}
-                                </div>
-                            </div>
-
-                            {/* Product Images & MRP Display Toggles */}
-                            <div className="space-y-2">
-                                <label className="block text-xs font-extrabold uppercase text-gray-500 tracking-wider">Product Images &amp; MRP</label>
-                                <div className="space-y-2">
-                                    <label className="flex items-center gap-2 font-bold text-xs text-gray-700 bg-gray-50 border border-gray-300 px-3 py-2 rounded-lg cursor-pointer hover:bg-gray-100 transition-colors h-[38px] shadow-sm">
-                                        <input
-                                            type="checkbox"
-                                            checked={showProductImages}
-                                            onChange={(e) => setShowProductImages(e.target.checked)}
-                                            className={`w-4 h-4 rounded cursor-pointer ${printMode === 'normal_poster' ? 'text-emerald-600 focus:ring-emerald-600 accent-emerald-600' : 'text-indigo-650 focus:ring-indigo-650 accent-indigo-650'}`}
-                                        />
-                                        <span>Print Product Images</span>
-                                    </label>
-                                    <div className="grid grid-cols-2 gap-1 bg-gray-100 p-1 rounded-lg border border-gray-200">
-                                        <button
-                                            type="button"
-                                            onClick={() => setShowMrp(true)}
-                                            className={`py-1.5 px-2 text-xs font-bold rounded-md transition cursor-pointer ${
-                                                showMrp
-                                                    ? 'bg-emerald-600 text-white shadow-sm'
-                                                    : 'text-gray-700 hover:text-gray-900 hover:bg-gray-200'
-                                            }`}
-                                        >
-                                            Show MRP
-                                        </button>
-                                        <button
-                                            type="button"
-                                            onClick={() => setShowMrp(false)}
-                                            className={`py-1.5 px-2 text-xs font-bold rounded-md transition cursor-pointer ${
-                                                !showMrp
-                                                    ? 'bg-red-600 text-white shadow-sm'
-                                                    : 'text-gray-700 hover:text-gray-900 hover:bg-gray-200'
-                                            }`}
-                                        >
-                                            Hide MRP
-                                        </button>
-                                    </div>
-                                </div>
-                            </div>
-
-                            {/* Banner Option Selection (Two-Way Option) */}
-                            <div className="space-y-1.5">
-                                <label className="block text-[10px] font-extrabold uppercase text-gray-500 tracking-wider">Banner Option</label>
-                                <div className="grid grid-cols-2 gap-2 bg-gray-100 p-1 rounded-lg">
-                                    <button
-                                        type="button"
-                                        onClick={() => setBannerType('text')}
-                                        className={`py-1.5 text-xs font-bold rounded-md transition cursor-pointer ${bannerType === 'text' ? 'bg-white text-indigo-700 shadow-sm' : 'text-gray-600 hover:text-gray-900'}`}
-                                    >
-                                        Custom Text Banner
-                                    </button>
-                                    <button
-                                        type="button"
-                                        onClick={() => setBannerType('image')}
-                                        className={`py-1.5 text-xs font-bold rounded-md transition cursor-pointer ${bannerType === 'image' ? 'bg-white text-indigo-700 shadow-sm' : 'text-gray-600 hover:text-gray-900'}`}
-                                    >
-                                        Uploaded Image Banner
-                                    </button>
-                                </div>
-                            </div>
-
-                            {/* Banner Image Settings */}
-                            {bannerType === 'image' && (
-                                <div className="space-y-2">
-                                    <label className="block text-xs font-extrabold uppercase text-gray-500 tracking-wider">Custom Poster Banner Image</label>
-                                    <div className="flex items-center gap-3">
-                                        <input 
-                                            type="file" 
-                                            accept="image/*" 
-                                            onChange={handleBannerUpload}
-                                            className="hidden" 
-                                            id="banner-file-input"
-                                        />
-                                        <label 
-                                            htmlFor="banner-file-input" 
-                                            className="flex-1 bg-indigo-50 border border-indigo-200 hover:bg-indigo-100 text-indigo-700 py-2 rounded-lg font-bold text-xs text-center cursor-pointer shadow-sm transition flex items-center justify-center gap-1.5"
-                                        >
-                                            <FaImage /> {bannerImage ? 'Change Image' : 'Upload Image'}
-                                        </label>
-                                        {bannerImage && (
-                                            <button
-                                                type="button"
-                                                onClick={() => setBannerImage(null)}
-                                                className="bg-red-50 text-red-600 border border-red-200 hover:bg-red-100 p-2.5 rounded-lg transition"
-                                                title="Remove Banner"
-                                            >
-                                                <FaTrash className="w-3.5 h-3.5" />
-                                            </button>
-                                        )}
-                                    </div>
-                                </div>
-                            )}
-
-                            {/* Custom Text Banner Settings */}
-                            {bannerType === 'text' && (
-                                <div className="space-y-3">
-                                    <div className="grid grid-cols-2 md:grid-cols-3 lg:grid-cols-5 gap-2">
-                                        <div>
-                                            <label className="block text-[10px] font-extrabold uppercase text-gray-500 tracking-wider">Thick Main Header</label>
-                                            <textarea
-                                                rows={2}
-                                                value={posterTitle}
-                                                onChange={(e) => setPosterTitle(e.target.value)}
-                                                placeholder={"e.g.\nSPECIAL OFFER"}
-                                                className="w-full bg-gray-50 border border-gray-300 rounded-lg p-2 text-xs font-bold text-black resize-none"
-                                            />
-                                            <p className="text-[9px] text-gray-400 mt-0.5">Use Enter for line breaks.</p>
-                                        </div>
-                                        <div>
-                                            <label className="block text-[10px] font-extrabold uppercase text-gray-500 tracking-wider">Header Font Style</label>
-                                            <select
-                                                value={headerStyle}
-                                                onChange={(e) => setHeaderStyle(e.target.value)}
-                                                className="w-full bg-gray-50 border border-gray-300 rounded-lg p-2 text-xs font-bold text-black cursor-pointer"
-                                            >
-                                                <option value="vintage_headline">Line 1 Vintage + Line 2 Headline</option>
-                                                <option value="modern_montserrat">Modern Ultra-Bold (Montserrat)</option>
-                                                <option value="modern_bebas">Modern Tall Headline (Bebas Neue)</option>
-                                                <option value="modern_righteous">Modern Geometric (Righteous)</option>
-                                                <option value="modern_poppins">Modern Heavy (Poppins)</option>
-                                                <option value="modern_oswald">Modern Clean Condensed (Oswald)</option>
-                                                <option value="vintage">Vintage Script (Pacifico)</option>
-                                                <option value="headline">Headline Script (Dancing Script)</option>
-                                                <option value="anton">3D Block Font (Anton)</option>
-                                            </select>
-                                            <p className="text-[9px] text-gray-400 mt-0.5">Font style family.</p>
-                                        </div>
-                                        <div>
-                                            <label className="block text-[10px] font-extrabold uppercase text-gray-500 tracking-wider">Header Font Size</label>
-                                            <select
-                                                value={headerFontSize}
-                                                onChange={(e) => setHeaderFontSize(e.target.value)}
-                                                className="w-full bg-gray-50 border border-gray-300 rounded-lg p-2 text-xs font-bold text-black cursor-pointer"
-                                            >
-                                                <option value="extra_large">Heavy & Big (Default)</option>
-                                                <option value="huge">Massive / Extra Big</option>
-                                                <option value="large">Large</option>
-                                                <option value="normal">Standard</option>
-                                            </select>
-                                            <p className="text-[9px] text-gray-400 mt-0.5">Title font scale.</p>
-                                        </div>
-                                        <div>
-                                            <label className="block text-[10px] font-extrabold uppercase text-gray-500 tracking-wider">Header Font Colors</label>
-                                            <select
-                                                value={headerColorTheme}
-                                                onChange={(e) => setHeaderColorTheme(e.target.value)}
-                                                className="w-full bg-gray-50 border border-gray-300 rounded-lg p-2 text-xs font-bold text-black cursor-pointer"
-                                            >
-                                                <option value="brand">Brand (Green & Orange)</option>
-                                                <option value="black_white">Black & White (Contrast)</option>
-                                                <option value="solid_black">Solid Black</option>
-                                                <option value="solid_white">Solid White</option>
-                                                <option value="black_gold">Black & Gold</option>
-                                                <option value="red_yellow">Red & Yellow</option>
-                                                <option value="blue_indigo">Deep Blue & Indigo</option>
-                                                <option value="solid_red">Solid Crimson Red</option>
-                                            </select>
-                                            <p className="text-[9px] text-gray-400 mt-0.5">Color palette options.</p>
-                                        </div>
-                                        <div className="col-span-2 md:col-span-1">
-                                            <div className="flex justify-between items-center mb-0.5">
-                                                <label className="block text-[10px] font-extrabold uppercase text-gray-500 tracking-wider">Offer Duration / Validity</label>
+                                </>
+                            ) : (
+                                <>
+                                    {/* Poster Orientation + Grid Layout */}
+                                    <div className="grid grid-cols-1 md:grid-cols-3 gap-3">
+                                        <div className="space-y-1.5">
+                                            <label className="block text-[10px] font-extrabold uppercase text-gray-500 tracking-wider">
+                                                1. Page Orientation
+                                            </label>
+                                            <div className="grid grid-cols-2 gap-1.5 bg-gray-100 p-1 rounded-xl">
                                                 <button
                                                     type="button"
-                                                    onClick={() => setEditingHeaderModal(true)}
-                                                    className="text-[9px] text-indigo-600 font-bold hover:underline cursor-pointer"
-                                                    title="Pick dates, presets or edit header"
+                                                    onClick={() => handleOrientationChange('portrait')}
+                                                    className={`py-2.5 px-2 text-xs font-extrabold rounded-lg transition cursor-pointer flex items-center justify-center gap-1.5 ${
+                                                        !isLandscapePoster
+                                                            ? (printMode === 'normal_poster' ? 'bg-emerald-600 text-white shadow-sm' : 'bg-indigo-600 text-white shadow-sm')
+                                                            : 'text-gray-700 hover:bg-gray-200'
+                                                    }`}
                                                 >
-                                                    Pick Dates
+                                                    <span>📄</span> Portrait
+                                                </button>
+                                                <button
+                                                    type="button"
+                                                    onClick={() => handleOrientationChange('landscape')}
+                                                    className={`py-2.5 px-2 text-xs font-extrabold rounded-lg transition cursor-pointer flex items-center justify-center gap-1.5 ${
+                                                        isLandscapePoster
+                                                            ? (printMode === 'normal_poster' ? 'bg-emerald-600 text-white shadow-sm' : 'bg-indigo-600 text-white shadow-sm')
+                                                            : 'text-gray-700 hover:bg-gray-200'
+                                                    }`}
+                                                >
+                                                    <span>🖼️</span> Landscape
                                                 </button>
                                             </div>
-                                            <input
-                                                type="text"
-                                                value={posterSubtitle}
-                                                onChange={(e) => setPosterSubtitle(e.target.value)}
-                                                placeholder="e.g. OFFER VALIDITY: 16TH TO 22ND NOVEMBER"
-                                                className="w-full bg-gray-50 border border-gray-300 rounded-lg p-2 text-xs font-bold text-black"
-                                            />
+                                        </div>
+
+                                        <div className="space-y-1.5 md:col-span-2">
+                                            <label className="block text-[10px] font-extrabold uppercase text-gray-500 tracking-wider">
+                                                2. {isLandscapePoster ? 'Grid Layout (A4 Landscape)' : 'Grid Layout (A4 Portrait)'}
+                                            </label>
+                                            <div className="grid grid-cols-4 sm:flex sm:flex-wrap gap-1.5">
+                                                {(isLandscapePoster ? [
+                                                    { id: '4', label: '4 (2×2)' },
+                                                    { id: '6', label: '6 (3×2)' },
+                                                    { id: '8', label: '8 (4×2)' },
+                                                    { id: '12', label: '12 (4×3)' },
+                                                    { id: '2', label: '2 (2×1)' },
+                                                    { id: '3', label: '3 (3×1)' },
+                                                    { id: '1', label: '1 Full' },
+                                                    { id: '16', label: '16 Grid' }
+                                                ] : [
+                                                    { id: '4', label: '4 (2×2)' },
+                                                    { id: '6', label: '6 (2×3)' },
+                                                    { id: '8', label: '8 (2×4)' },
+                                                    { id: '12', label: '12 (3×4)' },
+                                                    { id: '1', label: '1 Full' },
+                                                    { id: '2_portrait', label: '2 Rows' },
+                                                    { id: '16', label: '16 Grid' }
+                                                ]).map(item => (
+                                                    <button
+                                                        type="button"
+                                                        key={item.id}
+                                                        onClick={() => handlePosterLayoutChange(item.id)}
+                                                        className={`sm:flex-1 sm:min-w-[68px] py-2 px-1.5 rounded-xl font-extrabold text-[11px] sm:text-xs transition-all border cursor-pointer ${
+                                                            posterLayout === item.id
+                                                                ? (printMode === 'normal_poster' ? 'bg-emerald-600 text-white border-transparent shadow-sm' : 'bg-indigo-600 text-white border-transparent shadow-sm')
+                                                                : 'bg-gray-50 text-gray-700 border-gray-300 hover:bg-gray-100'
+                                                        }`}
+                                                    >
+                                                        {item.label}
+                                                    </button>
+                                                ))}
+                                            </div>
                                         </div>
                                     </div>
-                                    <div>
-                                        <label className="block text-[10px] font-extrabold uppercase text-gray-500 tracking-wider">Banner Background Image (Optional)</label>
-                                        <div className="flex items-center gap-2">
-                                            <input 
-                                                type="file" 
-                                                accept="image/*" 
-                                                onChange={handleTextBannerBgUpload}
-                                                className="hidden" 
-                                                id="text-banner-bg-input"
-                                            />
-                                            <label 
-                                                htmlFor="text-banner-bg-input" 
-                                                className="flex-1 bg-indigo-50 border border-indigo-200 hover:bg-indigo-100 text-indigo-700 py-1.5 rounded-lg font-bold text-[11px] text-center cursor-pointer shadow-sm transition flex items-center justify-center gap-1.5"
+
+                                    {/* Saved Presets Bar */}
+                                    <div className="flex flex-wrap items-center justify-between gap-2 p-2.5 bg-emerald-50/70 border border-emerald-200 rounded-xl">
+                                        <div className="flex items-center gap-1.5 flex-1 min-w-[200px]">
+                                            <FaBookmark className="text-emerald-600 text-xs shrink-0" />
+                                            <select
+                                                value={activePresetId}
+                                                onChange={(e) => handleSelectPreset(e.target.value)}
+                                                className="bg-white border border-emerald-300 text-gray-800 text-xs font-bold rounded-xl px-2.5 py-1.5 focus:outline-none focus:ring-2 focus:ring-emerald-500 cursor-pointer flex-1 sm:flex-initial"
                                             >
-                                                <FaImage /> {textBannerBgImage ? 'Change BG Image' : 'Upload BG Image'}
-                                            </label>
-                                            {textBannerBgImage && (
+                                                <option value="">-- Load Saved Selection --</option>
+                                                {savedSelections.map((sel) => (
+                                                    <option key={sel.id} value={sel.id}>
+                                                        {sel.name} ({sel.productIds.length} items{sel.posterLayout ? `, ${sel.posterLayout}-Grid` : ''})
+                                                    </option>
+                                                ))}
+                                            </select>
+                                            {activePresetId && (
                                                 <button
                                                     type="button"
-                                                    onClick={() => setTextBannerBgImage(null)}
-                                                    className="bg-red-50 text-red-600 border border-red-200 hover:bg-red-100 p-2 rounded-lg transition"
-                                                    title="Remove BG Image"
+                                                    onClick={(e) => handleDeletePreset(e, activePresetId)}
+                                                    className="text-xs bg-red-100 hover:bg-red-200 text-red-700 font-bold px-2.5 py-1.5 rounded-xl transition cursor-pointer"
+                                                    title="Delete active selection preset"
                                                 >
                                                     <FaTrash className="w-3 h-3" />
                                                 </button>
                                             )}
                                         </div>
+                                        <button
+                                            type="button"
+                                            onClick={handleOpenSaveModal}
+                                            disabled={selectedProductIds.size === 0}
+                                            className="text-xs bg-emerald-600 hover:bg-emerald-700 text-white font-bold px-3 py-1.5 rounded-xl shadow-xs transition flex items-center gap-1.5 cursor-pointer disabled:opacity-50"
+                                        >
+                                            <FaSave className="text-xs" /> Save ({selectedProductIds.size})
+                                        </button>
                                     </div>
-                                </div>
+                                </>
                             )}
 
-                            {/* Logo Box Settings */}
-                            <div className="space-y-3">
-                                <label className="block text-xs font-extrabold uppercase text-gray-500 tracking-wider">Logo Box Settings</label>
-                                <div className="grid grid-cols-1 gap-2">
-                                    <div>
-                                        <label className="block text-[10px] font-extrabold uppercase text-gray-500 tracking-wider">Upload Shop Logo</label>
-                                        <div className="flex items-center gap-2">
-                                            <input 
-                                                type="file" 
-                                                accept="image/*" 
-                                                onChange={handleLogoUpload}
-                                                className="hidden" 
-                                                id="logo-file-input"
-                                            />
-                                            <label 
-                                                htmlFor="logo-file-input" 
-                                                className="flex-1 bg-indigo-50 border border-indigo-200 hover:bg-indigo-100 text-indigo-700 py-1.5 rounded-lg font-bold text-[11px] text-center cursor-pointer shadow-sm transition flex items-center justify-center gap-1.5"
-                                            >
-                                                <FaImage /> {logoImage ? 'Change Logo' : 'Upload Logo'}
-                                            </label>
-                                            {logoImage && (
-                                                <button
-                                                    type="button"
-                                                    onClick={handleRemoveLogo}
-                                                    className="bg-red-50 text-red-600 border border-red-200 hover:bg-red-100 p-2 rounded-lg transition"
-                                                    title="Remove Logo"
-                                                >
-                                                    <FaTrash className="w-3.5 h-3.5" />
-                                                </button>
-                                            )}
-                                        </div>
-                                    </div>
-                                    <div>
-                                        <label className="block text-[10px] font-extrabold uppercase text-gray-500 tracking-wider">Location / Subtext</label>
-                                        <input
-                                            type="text"
-                                            value={logoLocationText}
-                                            onChange={handleLogoLocationChange}
-                                            placeholder="e.g. KAKKAD"
-                                            className="w-full bg-gray-50 border border-gray-300 rounded-lg p-2 text-xs font-bold text-black"
-                                        />
-                                    </div>
-                                </div>
-                            </div>
-
-                            {/* Header Decoration Settings */}
-                            <div className="space-y-3">
-                                <label className="block text-xs font-extrabold uppercase text-gray-500 tracking-wider">Header Decoration</label>
-                                <div className="grid grid-cols-1 gap-2">
-                                    <div>
-                                        <label className="block text-[10px] font-extrabold uppercase text-gray-500 tracking-wider">Upload / Manage Decoration</label>
-                                        <div className="flex items-center gap-2">
-                                            <input 
-                                                type="file" 
-                                                accept="image/*" 
-                                                onChange={handleDecorUpload}
-                                                className="hidden" 
-                                                id="decor-file-input"
-                                            />
-                                            <label 
-                                                htmlFor="decor-file-input" 
-                                                className="flex-1 bg-indigo-50 border border-indigo-200 hover:bg-indigo-100 text-indigo-700 py-1.5 rounded-lg font-bold text-[11px] text-center cursor-pointer shadow-sm transition flex items-center justify-center gap-1.5"
-                                            >
-                                                <FaImage /> {decorImage && decorImage !== 'none' ? 'Change Image' : 'Upload Image'}
-                                            </label>
-                                            <button
-                                                type="button"
-                                                onClick={handleDeleteDecor}
-                                                disabled={decorImage === 'none'}
-                                                className={`px-2.5 py-1.5 rounded-lg border text-[11px] font-bold transition flex items-center gap-1 cursor-pointer ${
-                                                    decorImage === 'none'
-                                                        ? 'bg-gray-100 text-gray-400 border-gray-200 cursor-not-allowed'
-                                                        : 'bg-red-50 text-red-600 border-red-200 hover:bg-red-100'
-                                                }`}
-                                                title="Delete / Hide Decoration Image"
-                                            >
-                                                <FaTrash className="w-3 h-3" /> Delete
-                                            </button>
-                                        </div>
-                                    </div>
-
-                                    {decorImage !== null && (
+                            {/* Search & Quick Fill Bar */}
+                            <div className="flex flex-col sm:flex-row justify-between items-stretch sm:items-center gap-2">
+                                <div className="relative flex-1">
+                                    <input
+                                        type="text"
+                                        value={searchTerm}
+                                        onChange={(e) => setSearchTerm(e.target.value)}
+                                        placeholder={printMode === 'sheet' ? 'Search products by name or brand...' : `Search ${printMode === 'normal_poster' ? 'products' : 'offer items'}...`}
+                                        className="w-full bg-gray-50 border border-gray-300 rounded-xl pl-9 pr-8 py-2 text-xs font-bold text-gray-800 placeholder-gray-400 focus:outline-none focus:border-emerald-500 focus:bg-white"
+                                    />
+                                    <FaSearch className="absolute left-3 top-1/2 -translate-y-1/2 text-gray-400 text-xs pointer-events-none" />
+                                    {searchTerm && (
                                         <button
                                             type="button"
-                                            onClick={handleResetToDefaultDecor}
-                                            className="text-[10px] text-indigo-600 hover:text-indigo-800 font-bold flex items-center gap-1 pt-0.5 cursor-pointer w-fit"
+                                            onClick={() => setSearchTerm('')}
+                                            className="absolute right-2.5 top-1/2 -translate-y-1/2 text-gray-400 hover:text-gray-600 text-xs font-bold p-1 cursor-pointer"
                                         >
-                                            <FaUndo className="w-2.5 h-2.5" /> Restore Default Fruit Basket
+                                            <FaTimes />
                                         </button>
                                     )}
-
-                                    <div className="text-[10px] text-gray-400 font-bold leading-normal pt-0.5">
-                                        {decorImage === 'none' 
-                                            ? 'Decoration image deleted (No image displayed).' 
-                                            : (decorImage ? 'Custom decoration image active.' : 'Defaults to fruit basket graphic.')}
-                                    </div>
                                 </div>
-                            </div>
-                        </div>
 
-                        {/* Product Picker Horizontal List */}
-                        <div className="space-y-3">
-                            {/* Saved Selections Bar */}
-                            <div className="flex flex-wrap items-center justify-between gap-2 p-2.5 bg-emerald-50/70 border border-emerald-200 rounded-xl">
-                                <div className="flex items-center gap-2 flex-wrap">
-                                    <span className="text-xs font-extrabold uppercase text-emerald-900 flex items-center gap-1.5">
-                                        <FaBookmark className="text-emerald-600 text-xs" /> Saved Selections:
+                                <div className="flex items-center gap-1.5 flex-wrap justify-between sm:justify-end">
+                                    <span className={`text-[11px] px-2.5 py-1.5 rounded-xl font-extrabold border ${
+                                        printMode === 'sheet'
+                                            ? 'bg-emerald-50 text-emerald-800 border-emerald-200'
+                                            : (selectedProductIds.size === totalRequired ? 'bg-emerald-50 text-emerald-700 border-emerald-200' : 'bg-amber-50 text-amber-700 border-amber-200')
+                                    }`}>
+                                        {printMode === 'sheet'
+                                            ? `${selectedProductIds.size} Selected (${sheetItemsPerPage}/sheet)`
+                                            : `${selectedProductIds.size}/${totalRequired} Selected`}
                                     </span>
-                                    <select
-                                        value={activePresetId}
-                                        onChange={(e) => handleSelectPreset(e.target.value)}
-                                        className="bg-white border border-emerald-300 text-gray-800 text-xs font-bold rounded-lg px-2.5 py-1 focus:outline-none focus:ring-2 focus:ring-emerald-500 cursor-pointer shadow-sm"
-                                    >
-                                        <option value="">-- Load Saved Selection --</option>
-                                        {savedSelections.map((sel) => (
-                                            <option key={sel.id} value={sel.id}>
-                                                {sel.name} ({sel.productIds.length} items{sel.posterLayout ? `, ${sel.posterLayout}-Grid` : ''})
-                                            </option>
-                                        ))}
-                                    </select>
-                                    
-                                    {activePresetId && (
-                                        <button
-                                            type="button"
-                                            onClick={(e) => handleDeletePreset(e, activePresetId)}
-                                            className="text-[11px] bg-red-100 hover:bg-red-200 text-red-700 font-bold px-2 py-1 rounded-md transition flex items-center gap-1 cursor-pointer"
-                                            title="Delete active selection preset"
-                                        >
-                                            <FaTrash className="w-2.5 h-2.5" /> Delete Preset
-                                        </button>
-                                    )}
-                                </div>
 
-                                <div className="flex items-center gap-2">
                                     <button
                                         type="button"
-                                        onClick={handleOpenSaveModal}
+                                        onClick={printMode === 'sheet' ? autoSelectSheetProducts : autoSelectProducts}
+                                        className="text-[11px] bg-white hover:bg-emerald-50 text-emerald-800 font-extrabold px-3 py-1.5 rounded-xl border border-emerald-300 shadow-2xs cursor-pointer transition active:scale-95"
+                                    >
+                                        ⚡ Auto-fill {printMode === 'sheet' ? sheetItemsPerPage : posterLayout}
+                                    </button>
+
+                                    {printMode === 'sheet' && searchTerm && selectableProducts.length > 0 && (
+                                        <button
+                                            type="button"
+                                            onClick={selectVisibleSheetProducts}
+                                            className="text-[11px] bg-emerald-600 hover:bg-emerald-700 text-white font-extrabold px-3 py-1.5 rounded-xl shadow-2xs cursor-pointer transition active:scale-95"
+                                        >
+                                            + Add Visible ({selectableProducts.length})
+                                        </button>
+                                    )}
+
+                                    <button
+                                        type="button"
+                                        onClick={clearProductSelection}
                                         disabled={selectedProductIds.size === 0}
-                                        className="text-xs bg-emerald-600 hover:bg-emerald-700 text-white font-bold px-3 py-1.5 rounded-lg shadow-sm transition-all flex items-center gap-1.5 cursor-pointer disabled:opacity-50"
+                                        className="text-[11px] bg-red-50 hover:bg-red-100 text-red-600 font-bold px-3 py-1.5 rounded-xl border border-red-200 cursor-pointer disabled:opacity-40 transition active:scale-95"
                                     >
-                                        <FaSave className="text-xs" /> Save Selection ({selectedProductIds.size})
+                                        Clear
                                     </button>
                                 </div>
                             </div>
 
-                            <div className="flex flex-col sm:flex-row justify-between items-start sm:items-center gap-3">
-                                <div className="flex items-center gap-2">
-                                    <span className="text-xs font-extrabold uppercase text-gray-500 tracking-wider">
-                                        Select exactly {posterLayout} {printMode === 'normal_poster' ? 'products' : 'offers'}
-                                    </span>
-                                    <span className={`text-xs px-2 py-0.5 rounded-full font-bold border ${selectedProductIds.size === totalRequired ? 'bg-green-50 text-green-700 border-green-200' : 'bg-amber-50 text-amber-700 border-amber-200'}`}>
-                                        {selectedProductIds.size} / {totalRequired} Selected
-                                    </span>
-                                </div>
-                                <div className="flex flex-wrap items-center gap-2 w-full sm:w-auto">
-                                    {/* Search Bar Input */}
-                                    <div className="relative flex-1 sm:w-64">
-                                        <input
-                                            type="text"
-                                            value={searchTerm}
-                                            onChange={(e) => setSearchTerm(e.target.value)}
-                                            placeholder="Search items by name..."
-                                            className="w-full bg-gray-50 border border-gray-300 rounded-lg pl-8 pr-7 py-1.5 text-xs font-bold text-gray-800 focus:outline-none focus:border-indigo-500"
-                                        />
-                                        <FaSearch className="absolute left-2.5 top-1/2 -translate-y-1/2 text-gray-400 text-xs pointer-events-none" />
-                                        {searchTerm && (
-                                            <button
-                                                onClick={() => setSearchTerm('')}
-                                                className="absolute right-2 top-1/2 -translate-y-1/2 text-gray-400 hover:text-gray-600 text-xs font-bold"
-                                            >
-                                                <FaTimes />
-                                            </button>
-                                        )}
-                                    </div>
-                                    <button 
-                                        onClick={autoSelectProducts} 
-                                        className="text-[10px] bg-gray-100 hover:bg-gray-200 text-gray-700 font-bold px-2.5 py-1.5 rounded-lg border border-gray-300 cursor-pointer"
-                                    >
-                                        Auto-select {posterLayout}
-                                    </button>
-                                    <button 
-                                        onClick={clearProductSelection} 
-                                        className="text-[10px] bg-red-50 hover:bg-red-100 text-red-600 font-bold px-2.5 py-1.5 rounded-lg border border-red-200 cursor-pointer"
-                                    >
-                                        Clear Selection
-                                    </button>
-                                </div>
-                            </div>
-
-                            {/* Selected Items Pills Strip for Poster */}
+                            {/* Selected Items Pills Strip */}
                             {selectedProductIds.size > 0 && (
-                                <div className="space-y-1 bg-gray-50/80 p-2 sm:p-2.5 rounded-xl border border-gray-200">
-                                    <div className="flex items-center justify-between text-[11px] font-bold text-gray-700">
-                                        <span>Currently Selected ({selectedProductIds.size} / {totalRequired}):</span>
-                                        <span className="text-[10px] text-gray-400">Tap ✕ to remove</span>
+                                <div className="bg-gray-50 p-2 rounded-xl border border-gray-200 space-y-1">
+                                    <div className="flex items-center justify-between text-[10px] font-bold text-gray-600">
+                                        <span>Selected ({selectedProductIds.size}) — tap ✕ to remove</span>
                                     </div>
                                     <div className="flex items-center gap-1.5 overflow-x-auto pb-0.5 scrollbar-thin">
                                         {currentPool.filter(p => selectedProductIds.has(p.id)).map(p => {
-                                            const displayPrice = printMode === 'normal_poster' ? p.price : p.offerPrice;
+                                            const displayPrice = printMode === 'poster'
+                                                ? (p.offerPrice || p.price || 0)
+                                                : ((p.price !== undefined && p.price !== null && parseFloat(p.price) > 0)
+                                                    ? parseFloat(p.price)
+                                                    : (parseFloat(p.offerPrice) || parseFloat(p.mrp) || 0));
                                             return (
-                                                <div 
-                                                    key={`poster-sel-chip-${p.id}`}
-                                                    className="flex-shrink-0 flex items-center gap-1.5 bg-indigo-50 border border-indigo-200 text-indigo-950 px-2 py-0.5 rounded-lg text-xs font-bold select-none"
+                                                <div
+                                                    key={`sel-chip-${p.id}`}
+                                                    className={`flex-shrink-0 flex items-center gap-1.5 px-2 py-1 rounded-lg text-xs font-bold select-none border ${
+                                                        printMode === 'poster'
+                                                            ? 'bg-indigo-50 border-indigo-200 text-indigo-950'
+                                                            : 'bg-emerald-50 border-emerald-200 text-emerald-950'
+                                                    }`}
                                                 >
-                                                    <div className="w-4 h-4 bg-white rounded overflow-hidden flex-shrink-0 border border-indigo-150">
+                                                    <div className="w-4 h-4 bg-white rounded overflow-hidden flex-shrink-0 border border-gray-200">
                                                         <img src={getProxiedImageUrl(p.image)} alt="" className="w-full h-full object-contain" />
                                                     </div>
-                                                    <span className="max-w-[120px] truncate leading-tight">{p.name}</span>
-                                                    <span className="text-indigo-700 font-extrabold text-[11px]">₹{displayPrice || '0'}</span>
+                                                    <span className="max-w-[110px] truncate leading-tight">{p.name}</span>
+                                                    <span className="font-black text-[11px] text-emerald-700">₹{Number(displayPrice).toFixed(0)}</span>
                                                     <button
                                                         type="button"
                                                         onClick={(e) => {
                                                             e.stopPropagation();
                                                             toggleProductSelection(p.id);
                                                         }}
-                                                        className="text-indigo-500 hover:text-red-600 p-0.5 rounded cursor-pointer transition ml-0.5"
-                                                        title="Remove product"
+                                                        className="text-gray-500 hover:text-red-600 p-0.5 rounded cursor-pointer transition"
+                                                        title="Remove item"
                                                     >
-                                                        <FaTimes className="text-[9px]" />
+                                                        <FaTimes className="text-[10px]" />
                                                     </button>
                                                 </div>
                                             );
@@ -3216,111 +2892,723 @@ export default function PrintOffersPage() {
                                 </div>
                             )}
 
-                            <div className="flex gap-3 overflow-x-auto pb-2 scrollbar-thin">
+                            {/* Touch-Friendly Horizontal Product Picker */}
+                            <div className="flex gap-2.5 overflow-x-auto pb-1.5 scrollbar-thin">
                                 {selectableProducts.length === 0 ? (
-                                    <div className="text-xs text-gray-500 py-3 px-2 italic">
-                                        No products found matching &quot;{searchTerm}&quot;
+                                    <div className="w-full text-center py-4 px-3 bg-gray-50 rounded-xl border border-dashed border-gray-300">
+                                        <p className="text-xs text-gray-500 font-bold">
+                                            No products found matching &quot;{searchTerm}&quot;
+                                        </p>
+                                        {searchTerm && (
+                                            <button
+                                                type="button"
+                                                onClick={() => setSearchTerm('')}
+                                                className="mt-1.5 text-[11px] text-emerald-700 hover:underline font-extrabold cursor-pointer"
+                                            >
+                                                Clear search
+                                            </button>
+                                        )}
                                     </div>
                                 ) : (
                                     selectableProducts.map(p => {
                                         const isSelected = selectedProductIds.has(p.id);
-                                        const displayPrice = printMode === 'normal_poster' ? p.price : p.offerPrice;
+                                        const displayPrice = printMode === 'poster'
+                                            ? (p.offerPrice || p.price || 0)
+                                            : ((p.price !== undefined && p.price !== null && parseFloat(p.price) > 0)
+                                                ? parseFloat(p.price)
+                                                : (parseFloat(p.offerPrice) || parseFloat(p.mrp) || 0));
                                         const mrpVal = p.mrp ? parseFloat(p.mrp) : 0;
                                         return (
-                                            <button
-                                                key={p.id}
+                                            <div
+                                                key={`picker-${p.id}`}
                                                 onClick={() => toggleProductSelection(p.id)}
-                                                className={`flex-shrink-0 flex items-center gap-2 p-2.5 rounded-xl border-2 transition relative text-left w-48 cursor-pointer ${
-                                                    isSelected 
-                                                        ? 'border-indigo-650 bg-indigo-50/50' 
+                                                className={`flex-shrink-0 flex items-center gap-2 p-2 rounded-xl border-2 transition-all relative text-left w-48 cursor-pointer select-none ${
+                                                    isSelected
+                                                        ? (printMode === 'poster' ? 'border-indigo-600 bg-indigo-50/70 shadow-xs' : 'border-emerald-600 bg-emerald-50/80 shadow-xs')
                                                         : 'border-gray-200 bg-white hover:border-gray-300'
                                                 }`}
                                             >
-                                                <div 
-                                                    onClick={(e) => handleOpenEditModal(e, p)}
-                                                    className="relative w-9 h-9 bg-gray-50 rounded-lg overflow-hidden border border-gray-150 flex-shrink-0 cursor-pointer group/pickerImg"
-                                                    title="Click image to edit image, price & MRP"
-                                                >
-                                                    <img src={getProxiedImageUrl(p.image)} className="w-full h-full object-cover" />
-                                                    <div className="absolute inset-0 bg-black/40 opacity-0 group-hover/pickerImg:opacity-100 transition-opacity flex items-center justify-center text-white text-[9px]">
-                                                        <FaPencilAlt />
-                                                    </div>
+                                                <div className="relative w-10 h-10 bg-gray-50 rounded-lg overflow-hidden border border-gray-200 flex-shrink-0">
+                                                    <img src={getProxiedImageUrl(p.image)} className="w-full h-full object-contain" alt="" />
                                                 </div>
-                                                <div className="min-w-0 flex-1">
-                                                    <p className="text-xs font-bold text-gray-800 truncate leading-snug">{p.name}</p>
+                                                <div className="min-w-0 flex-1 pr-5">
+                                                    <p className="text-[11px] font-bold text-gray-900 truncate leading-tight">{p.name}</p>
                                                     <div className="flex items-center gap-1 mt-0.5">
-                                                        <span className="text-[10px] text-indigo-655 font-extrabold">₹{displayPrice || '0'}</span>
-                                                        {printMode === 'normal_poster' && mrpVal > 0 && mrpVal > parseFloat(p.price || 0) && (
+                                                        <span className="text-[11px] text-emerald-700 font-black">₹{Number(displayPrice).toFixed(2)}</span>
+                                                        {mrpVal > 0 && mrpVal > parseFloat(displayPrice || 0) && (
                                                             <span className="text-[9px] text-gray-400 line-through">₹{mrpVal}</span>
                                                         )}
                                                     </div>
                                                 </div>
+                                                {/* Visible Edit Button for Touch Devices */}
+                                                <button
+                                                    type="button"
+                                                    onClick={(e) => handleOpenEditModal(e, p)}
+                                                    className="absolute bottom-1.5 right-1.5 w-5 h-5 rounded-md bg-gray-100 hover:bg-indigo-100 text-gray-600 hover:text-indigo-700 flex items-center justify-center text-[9px] cursor-pointer border border-gray-200"
+                                                    title="Edit image, price & MRP"
+                                                >
+                                                    <FaPencilAlt />
+                                                </button>
                                                 {isSelected && (
-                                                    <span className="absolute top-1.5 right-1.5 bg-indigo-650 text-white p-0.5 rounded-full text-[7px] w-3.5 h-3.5 flex items-center justify-center font-bold">
+                                                    <span className={`absolute top-1.5 right-1.5 text-white rounded-full w-4 h-4 flex items-center justify-center text-[8px] font-black shadow-2xs ${printMode === 'poster' ? 'bg-indigo-600' : 'bg-emerald-600'}`}>
                                                         <FaCheck />
                                                     </span>
                                                 )}
-                                            </button>
+                                            </div>
                                         );
                                     })
                                 )}
                             </div>
                         </div>
+                    )}
 
-                        {/* Actions */}
-                        <div className="flex justify-end gap-3 border-t border-gray-150 pt-4">
-                            <button
-                                onClick={handleSaveAllAsPng}
-                                disabled={saving || selectedProductIds.size === 0}
-                                className="bg-purple-600 hover:bg-purple-700 text-white px-6 py-2.5 rounded-xl font-bold text-xs shadow-md transition-all cursor-pointer disabled:opacity-50 flex items-center gap-2"
-                            >
-                                {saving ? (
-                                    <>
-                                        <span className="inline-block animate-spin">⏳</span>
-                                        <span>{savingProgress || 'Saving...'}</span>
-                                    </>
-                                ) : (
-                                    'Save Poster as PNG'
+                    {/* TAB 2: DESIGN & HEADER */}
+                    {activeControlTab === 'design' && (
+                        <div className="p-3 sm:p-4 space-y-4">
+                            {/* Quick Display Toggles */}
+                            <div className="flex flex-wrap items-center gap-2">
+                                <label className="flex items-center gap-2 font-bold text-xs text-gray-700 bg-gray-50 border border-gray-200 px-3 py-2 rounded-xl cursor-pointer hover:bg-gray-100 transition select-none">
+                                    <input
+                                        type="checkbox"
+                                        checked={showProductImages}
+                                        onChange={(e) => setShowProductImages(e.target.checked)}
+                                        className="w-4 h-4 text-primary rounded accent-primary cursor-pointer"
+                                    />
+                                    <span>Show Product Images</span>
+                                </label>
+
+                                {printMode === 'sheet' && (
+                                    <label className="flex items-center gap-2 font-bold text-xs text-gray-700 bg-gray-50 border border-gray-200 px-3 py-2 rounded-xl cursor-pointer hover:bg-gray-100 transition select-none">
+                                        <input
+                                            type="checkbox"
+                                            checked={showBadges}
+                                            onChange={(e) => setShowBadges(e.target.checked)}
+                                            className="w-4 h-4 text-primary rounded accent-primary cursor-pointer"
+                                        />
+                                        <span>Show % OFF Badge</span>
+                                    </label>
                                 )}
-                            </button>
-                            <button
-                                onClick={() => window.print()}
-                                disabled={selectedProductIds.size === 0}
-                                className="bg-blue-600 hover:bg-blue-700 text-white px-6 py-2.5 rounded-xl font-bold text-xs shadow-md transition-all cursor-pointer disabled:opacity-50"
-                            >
-                                Print / Save as PDF
-                            </button>
+
+                                <div className="inline-flex items-center bg-gray-100 p-1 rounded-xl border border-gray-200 select-none">
+                                    <button
+                                        type="button"
+                                        onClick={() => setShowMrp(true)}
+                                        className={`px-3 py-1 rounded-lg text-xs font-bold transition cursor-pointer ${
+                                            showMrp ? 'bg-emerald-600 text-white shadow-xs' : 'text-gray-600 hover:text-gray-900'
+                                        }`}
+                                    >
+                                        Show MRP
+                                    </button>
+                                    <button
+                                        type="button"
+                                        onClick={() => setShowMrp(false)}
+                                        className={`px-3 py-1 rounded-lg text-xs font-bold transition cursor-pointer ${
+                                            !showMrp ? 'bg-red-600 text-white shadow-xs' : 'text-gray-600 hover:text-gray-900'
+                                        }`}
+                                    >
+                                        Hide MRP
+                                    </button>
+                                </div>
+                            </div>
+
+                            {printMode === 'sheet' ? (
+                                <div className="flex flex-wrap items-center gap-2 pt-2 border-t border-gray-100">
+                                    <input
+                                        type="file"
+                                        accept="image/*"
+                                        onChange={handleLogoUpload}
+                                        className="hidden"
+                                        id="sheet-logo-file-input"
+                                    />
+                                    <label
+                                        htmlFor="sheet-logo-file-input"
+                                        className="bg-indigo-50 border border-indigo-200 hover:bg-indigo-100 text-indigo-700 py-2 px-3.5 rounded-xl font-bold text-xs cursor-pointer shadow-2xs transition flex items-center gap-1.5 select-none"
+                                    >
+                                        <FaImage /> {logoImage ? 'Change Tag Logo' : 'Upload Custom Tag Logo'}
+                                    </label>
+                                    {logoImage && (
+                                        <button
+                                            type="button"
+                                            onClick={handleRemoveLogo}
+                                            className="bg-red-50 text-red-600 border border-red-200 hover:bg-red-100 py-2 px-3 rounded-xl font-bold text-xs transition cursor-pointer select-none"
+                                        >
+                                            Reset Logo
+                                        </button>
+                                    )}
+                                </div>
+                            ) : (
+                                <div className="space-y-4 pt-2 border-t border-gray-100">
+                                    {/* Banner Type */}
+                                    <div className="grid grid-cols-1 sm:grid-cols-3 gap-3 items-end">
+                                        <div className="space-y-1">
+                                            <label className="block text-[10px] font-extrabold uppercase text-gray-500 tracking-wider">
+                                                Banner Option
+                                            </label>
+                                            <div className="grid grid-cols-2 gap-1.5 bg-gray-100 p-1 rounded-xl">
+                                                <button
+                                                    type="button"
+                                                    onClick={() => setBannerType('text')}
+                                                    className={`py-2 text-xs font-bold rounded-lg transition cursor-pointer ${bannerType === 'text' ? 'bg-white text-indigo-700 shadow-xs' : 'text-gray-600'}`}
+                                                >
+                                                    Custom Text
+                                                </button>
+                                                <button
+                                                    type="button"
+                                                    onClick={() => setBannerType('image')}
+                                                    className={`py-2 text-xs font-bold rounded-lg transition cursor-pointer ${bannerType === 'image' ? 'bg-white text-indigo-700 shadow-xs' : 'text-gray-600'}`}
+                                                >
+                                                    Image Banner
+                                                </button>
+                                            </div>
+                                        </div>
+
+                                        {bannerType === 'image' && (
+                                            <div className="sm:col-span-2 flex items-center gap-2">
+                                                <input
+                                                    type="file"
+                                                    accept="image/*"
+                                                    onChange={handleBannerUpload}
+                                                    className="hidden"
+                                                    id="banner-file-input"
+                                                />
+                                                <label
+                                                    htmlFor="banner-file-input"
+                                                    className="flex-1 bg-indigo-50 border border-indigo-200 hover:bg-indigo-100 text-indigo-700 py-2.5 px-3 rounded-xl font-bold text-xs text-center cursor-pointer transition flex items-center justify-center gap-1.5"
+                                                >
+                                                    <FaImage /> {bannerImage ? 'Change Banner Image' : 'Upload Poster Banner Image'}
+                                                </label>
+                                                {bannerImage && (
+                                                    <button
+                                                        type="button"
+                                                        onClick={() => setBannerImage(null)}
+                                                        className="bg-red-50 text-red-600 border border-red-200 hover:bg-red-100 p-2.5 rounded-xl transition cursor-pointer"
+                                                        title="Remove Banner"
+                                                    >
+                                                        <FaTrash className="w-3.5 h-3.5" />
+                                                    </button>
+                                                )}
+                                            </div>
+                                        )}
+                                    </div>
+
+                                    {/* Custom Text Banner Settings */}
+                                    {bannerType === 'text' && (
+                                        <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-5 gap-2.5 bg-gray-50/80 p-3 rounded-xl border border-gray-200">
+                                            <div>
+                                                <label className="block text-[10px] font-extrabold uppercase text-gray-500 tracking-wider mb-1">
+                                                    Main Header Title
+                                                </label>
+                                                <textarea
+                                                    rows={2}
+                                                    value={posterTitle}
+                                                    onChange={(e) => setPosterTitle(e.target.value)}
+                                                    placeholder={"e.g.\nSPECIAL OFFER"}
+                                                    className="w-full bg-white border border-gray-300 rounded-xl p-2 text-xs font-bold text-black resize-none"
+                                                />
+                                            </div>
+                                            <div>
+                                                <label className="block text-[10px] font-extrabold uppercase text-gray-500 tracking-wider mb-1">
+                                                    Header Font Style
+                                                </label>
+                                                <select
+                                                    value={headerStyle}
+                                                    onChange={(e) => setHeaderStyle(e.target.value)}
+                                                    className="w-full bg-white border border-gray-300 rounded-xl p-2 text-xs font-bold text-black cursor-pointer"
+                                                >
+                                                    <option value="vintage_headline">Line 1 Vintage + Line 2 Headline</option>
+                                                    <option value="modern_montserrat">Modern Ultra-Bold (Montserrat)</option>
+                                                    <option value="modern_bebas">Modern Tall Headline (Bebas Neue)</option>
+                                                    <option value="modern_righteous">Modern Geometric (Righteous)</option>
+                                                    <option value="modern_poppins">Modern Heavy (Poppins)</option>
+                                                    <option value="modern_oswald">Modern Clean Condensed (Oswald)</option>
+                                                    <option value="vintage">Vintage Script (Pacifico)</option>
+                                                    <option value="headline">Headline Script (Dancing Script)</option>
+                                                    <option value="anton">3D Block Font (Anton)</option>
+                                                </select>
+                                            </div>
+                                            <div>
+                                                <label className="block text-[10px] font-extrabold uppercase text-gray-500 tracking-wider mb-1">
+                                                    Header Font Size
+                                                </label>
+                                                <select
+                                                    value={headerFontSize}
+                                                    onChange={(e) => setHeaderFontSize(e.target.value)}
+                                                    className="w-full bg-white border border-gray-300 rounded-xl p-2 text-xs font-bold text-black cursor-pointer"
+                                                >
+                                                    <option value="extra_large">Heavy &amp; Big (Default)</option>
+                                                    <option value="huge">Massive / Extra Big</option>
+                                                    <option value="large">Large</option>
+                                                    <option value="normal">Standard</option>
+                                                </select>
+                                            </div>
+                                            <div>
+                                                <label className="block text-[10px] font-extrabold uppercase text-gray-500 tracking-wider mb-1">
+                                                    Header Colors
+                                                </label>
+                                                <select
+                                                    value={headerColorTheme}
+                                                    onChange={(e) => setHeaderColorTheme(e.target.value)}
+                                                    className="w-full bg-white border border-gray-300 rounded-xl p-2 text-xs font-bold text-black cursor-pointer"
+                                                >
+                                                    <option value="brand">Brand (Green &amp; Orange)</option>
+                                                    <option value="black_white">Black &amp; White (Contrast)</option>
+                                                    <option value="solid_black">Solid Black</option>
+                                                    <option value="solid_white">Solid White</option>
+                                                    <option value="black_gold">Black &amp; Gold</option>
+                                                    <option value="red_yellow">Red &amp; Yellow</option>
+                                                    <option value="blue_indigo">Deep Blue &amp; Indigo</option>
+                                                    <option value="solid_red">Solid Crimson Red</option>
+                                                </select>
+                                            </div>
+                                            <div>
+                                                <div className="flex justify-between items-center mb-1">
+                                                    <label className="block text-[10px] font-extrabold uppercase text-gray-500 tracking-wider">
+                                                        Offer Validity
+                                                    </label>
+                                                    <button
+                                                        type="button"
+                                                        onClick={() => setEditingHeaderModal(true)}
+                                                        className="text-[10px] text-indigo-600 font-extrabold hover:underline cursor-pointer"
+                                                    >
+                                                        Pick Dates
+                                                    </button>
+                                                </div>
+                                                <input
+                                                    type="text"
+                                                    value={posterSubtitle}
+                                                    onChange={(e) => setPosterSubtitle(e.target.value)}
+                                                    placeholder="OFFER VALIDITY..."
+                                                    className="w-full bg-white border border-gray-300 rounded-xl p-2 text-xs font-bold text-black"
+                                                />
+                                            </div>
+                                        </div>
+                                    )}
+
+                                    {/* Logo, Location, Banner BG & Header Decor */}
+                                    <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+                                        {bannerType === 'text' && (
+                                            <div className="bg-gray-50 p-2.5 rounded-xl border border-gray-200 space-y-1.5">
+                                                <label className="block text-[10px] font-extrabold uppercase text-gray-500 tracking-wider">
+                                                    Banner BG Image (Optional)
+                                                </label>
+                                                <div className="flex items-center gap-2">
+                                                    <input
+                                                        type="file"
+                                                        accept="image/*"
+                                                        onChange={handleTextBannerBgUpload}
+                                                        className="hidden"
+                                                        id="text-banner-bg-input"
+                                                    />
+                                                    <label
+                                                        htmlFor="text-banner-bg-input"
+                                                        className="flex-1 bg-indigo-50 border border-indigo-200 hover:bg-indigo-100 text-indigo-700 py-2 rounded-xl font-bold text-xs text-center cursor-pointer transition flex items-center justify-center gap-1.5"
+                                                    >
+                                                        <FaImage /> {textBannerBgImage ? 'Change BG' : 'Upload BG'}
+                                                    </label>
+                                                    {textBannerBgImage && (
+                                                        <button
+                                                            type="button"
+                                                            onClick={() => setTextBannerBgImage(null)}
+                                                            className="bg-red-50 text-red-600 border border-red-200 hover:bg-red-100 p-2 rounded-xl transition cursor-pointer"
+                                                        >
+                                                            <FaTrash className="w-3.5 h-3.5" />
+                                                        </button>
+                                                    )}
+                                                </div>
+                                            </div>
+                                        )}
+
+                                        <div className="bg-gray-50 p-2.5 rounded-xl border border-gray-200 space-y-2">
+                                            <label className="block text-[10px] font-extrabold uppercase text-gray-500 tracking-wider">
+                                                Shop Logo &amp; Location
+                                            </label>
+                                            <div className="flex items-center gap-2">
+                                                <input
+                                                    type="file"
+                                                    accept="image/*"
+                                                    onChange={handleLogoUpload}
+                                                    className="hidden"
+                                                    id="logo-file-input"
+                                                />
+                                                <label
+                                                    htmlFor="logo-file-input"
+                                                    className="flex-1 bg-indigo-50 border border-indigo-200 hover:bg-indigo-100 text-indigo-700 py-2 rounded-xl font-bold text-xs text-center cursor-pointer transition flex items-center justify-center gap-1.5"
+                                                >
+                                                    <FaImage /> {logoImage ? 'Change Logo' : 'Upload Logo'}
+                                                </label>
+                                                {logoImage && (
+                                                    <button
+                                                        type="button"
+                                                        onClick={handleRemoveLogo}
+                                                        className="bg-red-50 text-red-600 border border-red-200 hover:bg-red-100 p-2 rounded-xl transition cursor-pointer"
+                                                    >
+                                                        <FaTrash className="w-3.5 h-3.5" />
+                                                    </button>
+                                                )}
+                                            </div>
+                                            <input
+                                                type="text"
+                                                value={logoLocationText}
+                                                onChange={handleLogoLocationChange}
+                                                placeholder="Location e.g. KAKKAD"
+                                                className="w-full bg-white border border-gray-300 rounded-xl p-2 text-xs font-bold text-black"
+                                            />
+                                        </div>
+
+                                        <div className="bg-gray-50 p-2.5 rounded-xl border border-gray-200 space-y-2">
+                                            <label className="block text-[10px] font-extrabold uppercase text-gray-500 tracking-wider">
+                                                Header Decoration
+                                            </label>
+                                            <div className="flex items-center gap-2">
+                                                <input
+                                                    type="file"
+                                                    accept="image/*"
+                                                    onChange={handleDecorUpload}
+                                                    className="hidden"
+                                                    id="decor-file-input"
+                                                />
+                                                <label
+                                                    htmlFor="decor-file-input"
+                                                    className="flex-1 bg-indigo-50 border border-indigo-200 hover:bg-indigo-100 text-indigo-700 py-2 rounded-xl font-bold text-xs text-center cursor-pointer transition flex items-center justify-center gap-1.5"
+                                                >
+                                                    <FaImage /> {decorImage && decorImage !== 'none' ? 'Change' : 'Upload'}
+                                                </label>
+                                                <button
+                                                    type="button"
+                                                    onClick={handleDeleteDecor}
+                                                    disabled={decorImage === 'none'}
+                                                    className={`px-3 py-2 rounded-xl border text-xs font-bold transition flex items-center gap-1 cursor-pointer ${
+                                                        decorImage === 'none'
+                                                            ? 'bg-gray-100 text-gray-400 border-gray-200 cursor-not-allowed'
+                                                            : 'bg-red-50 text-red-600 border-red-200 hover:bg-red-100'
+                                                    }`}
+                                                >
+                                                    <FaTrash className="w-3 h-3" /> Hide
+                                                </button>
+                                            </div>
+                                            {decorImage !== null && (
+                                                <button
+                                                    type="button"
+                                                    onClick={handleResetToDefaultDecor}
+                                                    className="text-[11px] text-indigo-600 hover:text-indigo-800 font-bold flex items-center gap-1 cursor-pointer"
+                                                >
+                                                    <FaUndo className="w-2.5 h-2.5" /> Restore Default Basket
+                                                </button>
+                                            )}
+                                        </div>
+                                    </div>
+                                </div>
+                            )}
                         </div>
+                    )}
+
+                    {/* TAB 3: EXCEL IMPORT */}
+                    {activeControlTab === 'excel' && (
+                        <div className="p-3 sm:p-4 space-y-3">
+                            <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-3">
+                                <div className="flex items-start sm:items-center gap-3">
+                                    <div className="w-9 h-9 rounded-xl bg-emerald-50 border border-emerald-200 text-emerald-700 flex items-center justify-center shrink-0">
+                                        <FaFileExcel className="w-4 h-4" />
+                                    </div>
+                                    <div>
+                                        <h2 className="text-sm font-extrabold text-gray-900">
+                                            Upload Excel Price List (Product Name, Price &amp; MRP)
+                                        </h2>
+                                        <p className="text-xs text-gray-500">
+                                            Upload .xlsx, .xls, or .csv to match products and auto-fill prices &amp; MRP.
+                                        </p>
+                                    </div>
+                                </div>
+
+                                <div className="flex flex-wrap items-center gap-2 shrink-0">
+                                    <button
+                                        type="button"
+                                        onClick={handleDownloadExcelSample}
+                                        className="bg-gray-50 hover:bg-gray-100 text-gray-700 border border-gray-300 px-3 py-2 rounded-xl font-bold text-xs transition flex items-center gap-1.5 cursor-pointer"
+                                    >
+                                        <FaDownload className="w-3 h-3 text-gray-500" /> Sample Excel
+                                    </button>
+
+                                    <input
+                                        ref={excelFileInputRef}
+                                        type="file"
+                                        accept=".xlsx, .xls, .csv"
+                                        onChange={handleExcelPriceUpload}
+                                        className="hidden"
+                                        id="print-offer-excel-upload"
+                                    />
+                                    <label
+                                        htmlFor="print-offer-excel-upload"
+                                        className="bg-emerald-600 hover:bg-emerald-700 text-white px-4 py-2 rounded-xl font-extrabold text-xs shadow-sm transition flex items-center gap-1.5 cursor-pointer"
+                                    >
+                                        <FaUpload className="w-3 h-3" /> {excelUploadResult ? 'Upload Another' : 'Upload Excel'}
+                                    </label>
+
+                                    {excelUploadResult && (
+                                        <button
+                                            type="button"
+                                            onClick={handleClearExcelUpload}
+                                            className="bg-red-50 hover:bg-red-100 text-red-600 border border-red-200 px-3 py-2 rounded-xl font-bold text-xs transition flex items-center gap-1.5 cursor-pointer"
+                                        >
+                                            <FaUndo className="w-3 h-3" /> Reset
+                                        </button>
+                                    )}
+                                </div>
+                            </div>
+
+                            {excelUploadResult && (
+                                <div className="pt-3 border-t border-gray-100 space-y-3">
+                                    <div className="flex flex-col md:flex-row md:items-center justify-between gap-2.5 bg-emerald-50/70 border border-emerald-200 rounded-xl p-3">
+                                        <div className="flex flex-wrap items-center gap-2 text-xs">
+                                            <span className="font-extrabold text-gray-800 truncate max-w-[220px]" title={excelUploadResult.fileName}>
+                                                📄 {excelUploadResult.fileName}
+                                            </span>
+                                            <span className="px-2.5 py-0.5 rounded-full font-extrabold bg-emerald-600 text-white flex items-center gap-1">
+                                                <FaCheckCircle className="w-3 h-3" /> {excelUploadResult.matched.length} Matched
+                                            </span>
+                                            {excelUploadResult.unmatched.length > 0 && (
+                                                <span className="px-2.5 py-0.5 rounded-full font-extrabold bg-amber-100 text-amber-800 border border-amber-300 flex items-center gap-1">
+                                                    <FaExclamationTriangle className="w-3 h-3" /> {excelUploadResult.unmatched.length} Not Matched
+                                                </span>
+                                            )}
+                                            {excelUploadResult.savedToDb && (
+                                                <span className="px-2.5 py-0.5 rounded-full font-bold bg-blue-100 text-blue-800 border border-blue-200">
+                                                    Saved to Database
+                                                </span>
+                                            )}
+                                        </div>
+
+                                        <div className="flex flex-wrap items-center gap-2">
+                                            {printMode !== 'sheet' && excelUploadResult.matched.length > (parseInt(posterLayout) || 0) && (
+                                                <button
+                                                    type="button"
+                                                    onClick={() => handleModeChange('sheet')}
+                                                    className="bg-indigo-600 hover:bg-indigo-700 text-white px-3 py-1.5 rounded-lg font-bold text-xs transition cursor-pointer"
+                                                >
+                                                    Open All {excelUploadResult.matched.length} in Tag Sheet
+                                                </button>
+                                            )}
+                                            {excelUploadResult.matched.length > 0 && !excelUploadResult.savedToDb && (
+                                                <button
+                                                    type="button"
+                                                    onClick={handleSaveExcelPricesToDb}
+                                                    disabled={savingExcelToDb}
+                                                    className="bg-blue-600 hover:bg-blue-700 text-white px-3 py-1.5 rounded-lg font-bold text-xs transition flex items-center gap-1.5 cursor-pointer disabled:opacity-50"
+                                                >
+                                                    <FaSave className="w-3 h-3" /> {savingExcelToDb ? 'Saving...' : 'Save Prices to DB'}
+                                                </button>
+                                            )}
+                                            <button
+                                                type="button"
+                                                onClick={() => setShowExcelDetails(prev => !prev)}
+                                                className="bg-white hover:bg-gray-50 text-gray-700 border border-gray-300 px-3 py-1.5 rounded-lg font-bold text-xs transition cursor-pointer"
+                                            >
+                                                {showExcelDetails ? 'Hide Details' : 'View Details'}
+                                            </button>
+                                        </div>
+                                    </div>
+
+                                    {showExcelDetails && (
+                                        <div className="grid grid-cols-1 lg:grid-cols-2 gap-3">
+                                            <div className="border border-gray-200 rounded-xl overflow-hidden bg-white">
+                                                <div className="px-3 py-2 bg-emerald-50 border-b border-emerald-100 text-xs font-extrabold text-emerald-900 flex justify-between items-center">
+                                                    <span>Matched Products ({excelUploadResult.matched.length})</span>
+                                                    <span className="text-[10px] font-bold text-emerald-700">New uploaded price</span>
+                                                </div>
+                                                {excelUploadResult.matched.length === 0 ? (
+                                                    <p className="p-3 text-xs text-gray-500">No existing products matched the uploaded names.</p>
+                                                ) : (
+                                                    <div className="max-h-48 overflow-y-auto divide-y divide-gray-100">
+                                                        {excelUploadResult.matched.map((item) => {
+                                                            const previousPrice = printMode === 'poster'
+                                                                ? (item.oldOfferPrice ?? item.oldPrice)
+                                                                : item.oldPrice;
+                                                            return (
+                                                                <div key={item.productId} className="px-3 py-2 flex items-center justify-between gap-2 text-xs">
+                                                                    <div className="min-w-0">
+                                                                        <p className="font-bold text-gray-900 truncate">{item.productName}</p>
+                                                                        {item.excelName.trim().toLowerCase() !== item.productName.trim().toLowerCase() && (
+                                                                            <p className="text-[10px] text-gray-400 truncate">Excel: {item.excelName}</p>
+                                                                        )}
+                                                                    </div>
+                                                                    <div className="flex items-center gap-2 shrink-0 flex-wrap justify-end">
+                                                                        {item.newMrp !== null && item.newMrp !== undefined && (
+                                                                            <span className="text-[10px] font-bold text-blue-700 bg-blue-50 px-1.5 py-0.5 rounded">
+                                                                                MRP:{' '}
+                                                                                {item.oldMrp !== null && item.oldMrp !== undefined && item.oldMrp !== item.newMrp && (
+                                                                                    <span className="text-gray-400 line-through mr-1">₹{Number(item.oldMrp).toFixed(2)}</span>
+                                                                                )}
+                                                                                ₹{Number(item.newMrp).toFixed(2)}
+                                                                            </span>
+                                                                        )}
+                                                                        <span className="text-gray-400 line-through">₹{Number(previousPrice || 0).toFixed(2)}</span>
+                                                                        <span className="font-extrabold text-emerald-700 bg-emerald-50 px-2 py-0.5 rounded">
+                                                                            ₹{Number(item.newPrice).toFixed(2)}
+                                                                        </span>
+                                                                    </div>
+                                                                </div>
+                                                            );
+                                                        })}
+                                                    </div>
+                                                )}
+                                            </div>
+
+                                            <div className="border border-gray-200 rounded-xl overflow-hidden bg-white">
+                                                <div className="px-3 py-2 bg-amber-50 border-b border-amber-100 text-xs font-extrabold text-amber-900 flex justify-between items-center">
+                                                    <span>Unmatched Rows ({excelUploadResult.unmatched.length})</span>
+                                                    <span className="text-[10px] font-bold text-amber-700">Tap to create</span>
+                                                </div>
+                                                {excelUploadResult.unmatched.length === 0 ? (
+                                                    <p className="p-3 text-xs text-emerald-700 font-semibold">All rows matched existing catalog products!</p>
+                                                ) : (
+                                                    <div className="max-h-48 overflow-y-auto divide-y divide-gray-100">
+                                                        {excelUploadResult.unmatched.map((item, idx) => (
+                                                            <button
+                                                                type="button"
+                                                                key={`${item.rowNumber}-${idx}`}
+                                                                onClick={() => handleOpenCreateFromUnmatched(item, idx)}
+                                                                className="w-full text-left px-3 py-2 flex items-center justify-between gap-2 text-xs hover:bg-amber-50/70 transition cursor-pointer group"
+                                                            >
+                                                                <div className="min-w-0">
+                                                                    <p className="font-bold text-gray-800 truncate">
+                                                                        Row {item.rowNumber}: {item.excelName}
+                                                                    </p>
+                                                                    <p className="text-[10px] text-amber-700">{item.reason}</p>
+                                                                </div>
+                                                                <div className="flex items-center gap-2 shrink-0">
+                                                                    {item.mrp !== null && item.mrp !== undefined && (
+                                                                        <span className="text-[10px] font-bold text-blue-700 bg-blue-50 px-1.5 py-0.5 rounded">
+                                                                            MRP ₹{Number(item.mrp).toFixed(2)}
+                                                                        </span>
+                                                                    )}
+                                                                    <span className="text-gray-700 font-extrabold">
+                                                                        {item.price !== null ? `₹${Number(item.price).toFixed(2)}` : String(item.rawPrice || '-')}
+                                                                    </span>
+                                                                    <span className="inline-flex items-center gap-1 px-2 py-1 rounded-lg bg-amber-600 text-white text-[10px] font-extrabold">
+                                                                        <FaPlus className="w-2.5 h-2.5" /> Create
+                                                                    </span>
+                                                                </div>
+                                                            </button>
+                                                        ))}
+                                                    </div>
+                                                )}
+                                            </div>
+                                        </div>
+                                    )}
+                                </div>
+                            )}
+                        </div>
+                    )}
+                </div>
+
+                {/* Preview & Print Toolbar */}
+                <div className="bg-white rounded-2xl border border-gray-200 px-3 py-2.5 shadow-xs flex flex-col md:flex-row md:items-center justify-between gap-2.5">
+                    <div className="flex flex-wrap items-center gap-2">
+                        <span className={`px-2.5 py-1 rounded-lg text-[11px] font-extrabold border ${isPageLandscape ? 'bg-indigo-50 text-indigo-800 border-indigo-200' : 'bg-emerald-50 text-emerald-800 border-emerald-200'}`}>
+                            {isPageLandscape ? '🖼️ A4 Landscape (297×210mm)' : '📄 A4 Portrait (210×297mm)'}
+                        </span>
+
+                        <button
+                            type="button"
+                            onClick={() => setFitPreviewToScreen(prev => !prev)}
+                            className="px-2.5 py-1 rounded-lg text-[11px] font-bold bg-gray-100 hover:bg-gray-200 text-gray-800 border border-gray-200 flex items-center gap-1.5 cursor-pointer transition"
+                            title="Toggle between Fit-to-Screen preview and 100% zoom"
+                        >
+                            {fitPreviewToScreen ? <FaExpand className="w-2.5 h-2.5" /> : <FaCompress className="w-2.5 h-2.5" />}
+                            <span>{fitPreviewToScreen ? `Fit (${Math.round(activePreviewScale * 100)}%)` : '100% Zoom'}</span>
+                        </button>
+
+                        {isPageLandscape && (
+                            <button
+                                type="button"
+                                onClick={() => setRotateLandscapeForPortraitPrint(prev => !prev)}
+                                className={`px-2.5 py-1 rounded-lg text-[11px] font-extrabold border flex items-center gap-1.5 cursor-pointer transition ${
+                                    rotateLandscapeForPortraitPrint
+                                        ? 'bg-amber-100 text-amber-900 border-amber-300'
+                                        : 'bg-gray-50 text-gray-700 border-gray-200 hover:bg-gray-100'
+                                }`}
+                                title="Turn ON if your phone/printer forces portrait paper so landscape prints full-page rotated 90° instead of half-page"
+                            >
+                                <FaSyncAlt className="w-2.5 h-2.5" />
+                                <span>
+                                    {rotateLandscapeForPortraitPrint ? 'Print: Rotated 90° (Portrait Paper)' : 'Print: Native Landscape'}
+                                </span>
+                            </button>
+                        )}
                     </div>
-                )}
+
+                    {/* Desktop Action Buttons */}
+                    <div className="hidden md:flex items-center gap-2 shrink-0">
+                        <button
+                            type="button"
+                            onClick={handleSaveAllAsPng}
+                            disabled={saving || !hasActionableSelection}
+                            className="bg-purple-600 hover:bg-purple-700 text-white px-4 py-2 rounded-xl font-bold text-xs shadow-sm transition cursor-pointer disabled:opacity-50 flex items-center gap-1.5"
+                        >
+                            <FaImage className="w-3.5 h-3.5" />
+                            <span>
+                                {saving
+                                    ? (savingProgress || 'Saving...')
+                                    : (printMode === 'sheet' && sheetPagesCount > 1 ? `Save PNG (${sheetPagesCount})` : 'Save PNG')}
+                            </span>
+                        </button>
+                        <button
+                            type="button"
+                            onClick={handleDownloadPdf}
+                            disabled={saving || !hasActionableSelection}
+                            className="bg-emerald-600 hover:bg-emerald-700 text-white px-4 py-2 rounded-xl font-bold text-xs shadow-sm transition cursor-pointer disabled:opacity-50 flex items-center gap-1.5"
+                        >
+                            <FaFilePdf className="w-3.5 h-3.5" />
+                            <span>Download A4 PDF</span>
+                        </button>
+                        <button
+                            type="button"
+                            onClick={handlePrint}
+                            disabled={!hasActionableSelection}
+                            className="bg-blue-600 hover:bg-blue-700 text-white px-4 py-2 rounded-xl font-bold text-xs shadow-sm transition cursor-pointer disabled:opacity-50 flex items-center gap-1.5"
+                        >
+                            <FaPrint className="w-3.5 h-3.5" />
+                            <span>Print</span>
+                        </button>
+                    </div>
+                </div>
             </div>
 
             {/* Mobile-Friendly A4 Printable Preview Wrapper */}
-            <div className="w-full overflow-x-auto pb-8 scrollbar-thin -mx-1 px-1 sm:mx-0 sm:px-0 print:overflow-visible print:m-0 print:p-0">
-                <div className="sm:hidden flex items-center justify-between bg-emerald-50 border border-emerald-200 rounded-xl px-3 py-2 mb-3 text-xs text-emerald-800 font-semibold shadow-xs print:hidden">
-                    <span className="flex items-center gap-1.5">
-                        📱 <span>Swipe horizontally to preview full A4 sheet</span>
-                    </span>
-                    <span className="text-[10px] bg-emerald-200 text-emerald-900 px-2 py-0.5 rounded-full font-black">100% Print</span>
-                </div>
+            <div
+                ref={previewViewportRef}
+                className={`w-full ${activePreviewScale < 1 ? 'overflow-x-hidden' : 'overflow-x-auto'} pb-6 scrollbar-thin px-1 sm:px-2 print:overflow-visible print:m-0 print:p-0`}
+            >
                 {/* A4 Printable Container */}
-                <div id="print-offers-container" className={`mx-auto w-full print:p-0 print:max-w-none ${isPageLandscape ? 'max-w-[297mm] p-2 bg-white' : 'max-w-[210mm] p-2 bg-white'}`}>
+                <div
+                    id="print-offers-container"
+                    className={`mx-auto w-full print:p-0 print:max-w-none ${activePreviewScale < 1 ? 'p-0' : (isPageLandscape ? 'max-w-[297mm] p-2 bg-white' : 'max-w-[210mm] p-2 bg-white')}`}
+                >
                 
                 {(printMode === 'poster' || printMode === 'normal_poster') ? (
                     /* POSTER LAYOUT CONTAINER (PROMOTIONAL OFFERS & NORMAL PRICE POSTERS) */
-                    <div 
-                        id={printMode === 'normal_poster' ? "normal-poster-a4-target" : "promotional-poster-a4-target"}
-                        className={`promotional-poster-target w-full mx-auto ${isLandscapePoster ? 'h-[210mm]' : 'h-[297mm]'} flex flex-col justify-between bg-white overflow-hidden select-none border border-gray-150 shadow-sm print:border-none print:shadow-none relative box-border`}
-                        style={{
-                            width: isLandscapePoster ? '297mm' : '210mm',
-                            minWidth: isLandscapePoster ? '297mm' : '210mm',
-                            maxWidth: isLandscapePoster ? '297mm' : '210mm',
-                            height: isLandscapePoster ? '210mm' : '297mm',
-                            minHeight: isLandscapePoster ? '210mm' : '297mm',
-                            maxHeight: isLandscapePoster ? '210mm' : '297mm',
-                            boxSizing: 'border-box'
-                        }}
+                    <div
+                        className="a4-preview-scaler-outer mx-auto print:m-0"
+                        style={activePreviewScale < 1 ? { width: `${scaledA4WidthPx}px`, height: `${scaledA4HeightPx}px`, overflow: 'hidden' } : undefined}
                     >
+                        <div
+                            className="a4-preview-scaler-inner"
+                            style={activePreviewScale < 1 ? { width: `${targetA4WidthPx}px`, height: `${targetA4HeightPx}px`, transform: `scale(${activePreviewScale})`, transformOrigin: 'top left' } : undefined}
+                        >
+                            <div className="print-page-frame is-last-page">
+                                <div 
+                                    id={printMode === 'normal_poster' ? "normal-poster-a4-target" : "promotional-poster-a4-target"}
+                                    className={`promotional-poster-target w-full mx-auto ${isLandscapePoster ? 'h-[210mm]' : 'h-[297mm]'} flex flex-col justify-between bg-white overflow-hidden select-none border border-gray-200 shadow-sm print:border-none print:shadow-none relative box-border`}
+                                    style={{
+                                        width: isLandscapePoster ? '297mm' : '210mm',
+                                        minWidth: isLandscapePoster ? '297mm' : '210mm',
+                                        maxWidth: isLandscapePoster ? '297mm' : '210mm',
+                                        height: isLandscapePoster ? '210mm' : '297mm',
+                                        minHeight: isLandscapePoster ? '210mm' : '297mm',
+                                        maxHeight: isLandscapePoster ? '210mm' : '297mm',
+                                        boxSizing: 'border-box'
+                                    }}
+                                >
                         
                         {/* Top HR Bars (Green 10px & Red 5px with narrow space) */}
                         <div className="w-full flex-shrink-0 flex flex-col gap-[2px] z-20">
@@ -3354,7 +3642,7 @@ export default function PrintOffersPage() {
                                             <img 
                                                 src={decorImage || "/images/fruit_basket.png"} 
                                                 alt="Header Decoration" 
-                                                className="h-full object-contain max-h-[50mm] drop-shadow-[0_4px_6px_rgba(0,0,0,0.1)]"
+                                                className={`h-full object-contain ${isLandscapePoster ? 'max-h-[41mm]' : 'max-h-[50mm]'} drop-shadow-[0_4px_6px_rgba(0,0,0,0.1)]`}
                                             />
                                         )}
                                     </div>
@@ -3516,7 +3804,7 @@ export default function PrintOffersPage() {
 
                                     {/* Right Side: Logo Box */}
                                     <div className="w-[22%] h-[90%] relative flex-shrink-0 flex items-center justify-end z-10 select-none">
-                                        <div className="w-[110px] h-[48mm] bg-white border border-gray-250 rounded-2xl shadow-[0_4px_10px_rgba(0,0,0,0.06)] flex flex-col items-center justify-between p-2 pb-3 text-center">
+                                        <div className={`w-[110px] ${isLandscapePoster ? 'h-[40mm]' : 'h-[48mm]'} bg-white border border-gray-200 rounded-2xl shadow-[0_4px_10px_rgba(0,0,0,0.06)] flex flex-col items-center justify-between p-2 pb-2.5 text-center`}>
                                             {logoImage ? (
                                                 <div className="flex-1 flex items-center justify-center w-full min-h-0">
                                                     <img src={logoImage} className="max-w-full max-h-[85%] object-contain" alt="Logo" />
@@ -3733,7 +4021,7 @@ export default function PrintOffersPage() {
                                                     data-html2canvas-ignore
                                                     onClick={() => handleSaveCardAsPng(product.id, product.name)}
                                                     disabled={saving}
-                                                    className="absolute bottom-2 right-2 z-[20] bg-indigo-650 hover:bg-indigo-850 text-white text-[9px] font-bold py-1 px-2.5 rounded-lg shadow-md opacity-0 group-hover:opacity-100 transition-opacity print:hidden cursor-pointer disabled:opacity-50"
+                                                    className="absolute bottom-2 right-2 z-[20] bg-indigo-600 hover:bg-indigo-800 text-white text-[9px] font-bold py-1 px-2.5 rounded-lg shadow-md opacity-0 group-hover:opacity-100 transition-opacity print:hidden cursor-pointer disabled:opacity-50"
                                                 >
                                                     Save PNG
                                                 </button>
@@ -3766,6 +4054,9 @@ export default function PrintOffersPage() {
                         <div className="w-full flex-shrink-0 flex flex-col gap-[2px] z-20">
                             <div className="w-full h-[10px] bg-[#16a34a]" />
                             <div className="w-full h-[5px] bg-[#e11b22]" />
+                        </div>
+                                </div>
+                            </div>
                         </div>
                     </div>
                 ) : (
@@ -3842,20 +4133,20 @@ export default function PrintOffersPage() {
                             return pages.map((pageProducts, pageIdx) => (
                                 <div 
                                     key={`sheet-page-wrapper-${pageIdx}`}
-                                    className="w-full flex flex-col items-center mb-8 print:mb-0"
+                                    className="sheet-page-wrapper w-full flex flex-col items-center mb-6 print:mb-0"
                                 >
                                     {/* Page Action Bar on Screen */}
                                     <div 
                                         data-html2canvas-ignore
                                         className="w-full flex items-center justify-between bg-slate-100 border border-slate-300 px-3 py-1.5 rounded-t-xl text-xs font-bold text-slate-700 print:hidden select-none shadow-xs mb-1"
-                                        style={{
+                                        style={activePreviewScale < 1 ? { width: `${scaledA4WidthPx}px`, maxWidth: '100%' } : {
                                             width: isSheetLandscape ? '297mm' : '210mm',
                                             maxWidth: isSheetLandscape ? '297mm' : '210mm'
                                         }}
                                     >
                                         <div className="flex items-center gap-2">
                                             <span className="bg-emerald-600 text-white px-2 py-0.5 rounded text-[10px] font-black uppercase">
-                                                Sheet {pageIdx + 1} of {pages.length}
+                                                Sheet {pageIdx + 1} / {pages.length}
                                             </span>
                                             <span className="text-gray-600 text-[11px] font-semibold">
                                                 ({pageProducts.filter(p => !p.isPlaceholder).length} {pageProducts.filter(p => !p.isPlaceholder).length === 1 ? 'tag' : 'tags'})
@@ -3865,31 +4156,38 @@ export default function PrintOffersPage() {
                                             type="button"
                                             onClick={() => handleSavePageAsPng(pageIdx, pages.length)}
                                             disabled={saving}
-                                            className="bg-purple-600 hover:bg-purple-700 text-white px-2.5 py-1 rounded-lg text-xs font-bold transition flex items-center gap-1.5 shadow-xs cursor-pointer disabled:opacity-50"
+                                            className="bg-purple-600 hover:bg-purple-700 text-white px-2.5 py-1 rounded-lg text-[11px] font-bold transition flex items-center gap-1 shadow-xs cursor-pointer disabled:opacity-50"
                                             title={`Save only Sheet ${pageIdx + 1} as PNG`}
                                         >
                                             <span>💾</span>
-                                            <span>Save Sheet {pageIdx + 1} as PNG</span>
+                                            <span>Save Sheet {pageIdx + 1}</span>
                                         </button>
                                     </div>
 
-                                    {/* Printable A4 Sheet */}
-                                    <div 
-                                        id={`sheet-page-${pageIdx}`}
-                                        className="sheet-page w-full flex flex-col justify-between bg-white overflow-hidden page-break-after-always print:break-after-page shadow-sm print:shadow-none border border-gray-200 print:border-none relative box-border mx-auto"
-                                    style={{
-                                        width: isSheetLandscape ? '297mm' : '210mm',
-                                        minWidth: isSheetLandscape ? '297mm' : '210mm',
-                                        maxWidth: isSheetLandscape ? '297mm' : '210mm',
-                                        height: isSheetLandscape ? '210mm' : '297mm',
-                                        minHeight: isSheetLandscape ? '210mm' : '297mm',
-                                        maxHeight: isSheetLandscape ? '210mm' : '297mm',
-                                        padding: '3mm 4mm 2mm 4mm',
-                                        breakAfter: pageIdx < pages.length - 1 ? 'page' : 'auto',
-                                        pageBreakAfter: pageIdx < pages.length - 1 ? 'always' : 'auto',
-                                        boxSizing: 'border-box'
-                                    }}
-                                >
+                                    {/* Printable A4 Sheet (Auto-scaled on mobile) */}
+                                    <div
+                                        className="a4-preview-scaler-outer mx-auto print:m-0"
+                                        style={activePreviewScale < 1 ? { width: `${scaledA4WidthPx}px`, height: `${scaledA4HeightPx}px`, overflow: 'hidden' } : undefined}
+                                    >
+                                        <div
+                                            className="a4-preview-scaler-inner"
+                                            style={activePreviewScale < 1 ? { width: `${targetA4WidthPx}px`, height: `${targetA4HeightPx}px`, transform: `scale(${activePreviewScale})`, transformOrigin: 'top left' } : undefined}
+                                        >
+                                            <div className={`print-page-frame ${pageIdx === pages.length - 1 ? 'is-last-page' : ''}`}>
+                                                <div 
+                                                    id={`sheet-page-${pageIdx}`}
+                                                    className="sheet-page w-full flex flex-col justify-between bg-white overflow-hidden shadow-sm print:shadow-none border border-gray-200 print:border-none relative box-border mx-auto"
+                                                    style={{
+                                                        width: isSheetLandscape ? '297mm' : '210mm',
+                                                        minWidth: isSheetLandscape ? '297mm' : '210mm',
+                                                        maxWidth: isSheetLandscape ? '297mm' : '210mm',
+                                                        height: isSheetLandscape ? '210mm' : '297mm',
+                                                        minHeight: isSheetLandscape ? '210mm' : '297mm',
+                                                        maxHeight: isSheetLandscape ? '210mm' : '297mm',
+                                                        padding: '3mm 4mm 2mm 4mm',
+                                                        boxSizing: 'border-box'
+                                                    }}
+                                                >
                                     {/* Sheet Grid with Dotted/Dashed Cutting Guidelines */}
                                     <div 
                                         className={`grid gap-0 print:gap-0 flex-grow ${gridColsClass}`}
@@ -4132,12 +4430,15 @@ export default function PrintOffersPage() {
                                         </div>
 
                                         {/* Sheet Footer matching uploaded tag sheet */}
-                                        <footer className="w-full h-[5mm] shrink-0 flex justify-between items-center text-[9px] text-gray-500 font-medium select-none z-10 px-1 pt-1 border-t border-gray-150 print:border-none">
+                                        <footer className="w-full h-[5mm] shrink-0 flex justify-between items-center text-[9px] text-gray-500 font-medium select-none z-10 px-1 pt-1 border-t border-gray-100 print:border-none">
                                             <span>SMILE Supermarket</span>
                                             <span>
                                                 {isSheetLandscape ? 'A4 Landscape Sheet' : 'A4 Portrait Sheet'} ({pageIdx + 1} of {pages.length}) | {sheetConfig.footerLabel} | 300 DPI Print Quality
                                             </span>
                                         </footer>
+                                                </div>
+                                            </div>
+                                        </div>
                                     </div>
                                 </div>
                             ));
@@ -4147,108 +4448,43 @@ export default function PrintOffersPage() {
             </div>
             </div>
 
-            <style jsx global>{`
-                @page {
-                    size: ${isPageLandscape ? '297mm 210mm' : '210mm 297mm'};
-                    margin: 0mm !important;
-                }
-                @media print {
-                    html, body {
-                        margin: 0 !important;
-                        padding: 0 !important;
-                        width: ${isPageLandscape ? '297mm' : '210mm'} !important;
-                        height: ${isPageLandscape ? '210mm' : '297mm'} !important;
-                        background: white !important;
-                        -webkit-print-color-adjust: exact !important;
-                        print-color-adjust: exact !important;
-                    }
-                    body > div, main {
-                        margin: 0 !important;
-                        padding: 0 !important;
-                        max-width: none !important;
-                        width: ${isPageLandscape ? '297mm' : '210mm'} !important;
-                        overflow: visible !important;
-                    }
-                    #print-offers-container {
-                        width: ${isPageLandscape ? '297mm' : '210mm'} !important;
-                        min-width: ${isPageLandscape ? '297mm' : '210mm'} !important;
-                        max-width: ${isPageLandscape ? '297mm' : '210mm'} !important;
-                        padding: 0 !important;
-                        margin: 0 !important;
-                        background: white !important;
-                    }
-                    .normal-poster-a4-landscape {
-                        width: 297mm !important;
-                        min-width: 297mm !important;
-                        max-width: 297mm !important;
-                        height: 210mm !important;
-                        min-height: 210mm !important;
-                        max-height: 210mm !important;
-                        padding: 3mm !important;
-                        margin: 0 auto !important;
-                        box-sizing: border-box !important;
-                        page-break-inside: avoid !important;
-                        break-inside: avoid !important;
-                    }
-                    .promotional-poster-target {
-                        width: ${isLandscapePoster ? '297mm' : '210mm'} !important;
-                        min-width: ${isLandscapePoster ? '297mm' : '210mm'} !important;
-                        max-width: ${isLandscapePoster ? '297mm' : '210mm'} !important;
-                        height: ${isLandscapePoster ? '210mm' : '297mm'} !important;
-                        min-height: ${isLandscapePoster ? '210mm' : '297mm'} !important;
-                        max-height: ${isLandscapePoster ? '210mm' : '297mm'} !important;
-                        padding: 0 !important;
-                        margin: 0 auto !important;
-                        box-sizing: border-box !important;
-                        page-break-inside: avoid !important;
-                        break-inside: avoid !important;
-                        border: none !important;
-                        box-shadow: none !important;
-                    }
-                    .sheet-page {
-                        width: ${isSheetLandscape ? '297mm' : '210mm'} !important;
-                        min-width: ${isSheetLandscape ? '297mm' : '210mm'} !important;
-                        max-width: ${isSheetLandscape ? '297mm' : '210mm'} !important;
-                        height: ${isSheetLandscape ? '210mm' : '297mm'} !important;
-                        min-height: ${isSheetLandscape ? '210mm' : '297mm'} !important;
-                        max-height: ${isSheetLandscape ? '210mm' : '297mm'} !important;
-                        padding: 3mm 4mm 2mm 4mm !important;
-                        margin: 0 auto !important;
-                        box-sizing: border-box !important;
-                        page-break-inside: avoid !important;
-                        break-inside: avoid !important;
-                        border: none !important;
-                        box-shadow: none !important;
-                    }
-                    .sheet-tag-cell {
-                        border: 1px dashed #9ca3af !important;
-                        page-break-inside: avoid !important;
-                        break-inside: avoid !important;
-                        box-sizing: border-box !important;
-                    }
-                    .sheet-tag-card {
-                        border: 2px solid #000000 !important;
-                        page-break-inside: avoid !important;
-                        break-inside: avoid !important;
-                        box-sizing: border-box !important;
-                    }
-                    .grid {
-                        display: grid !important;
-                        width: 100% !important;
-                        margin: 0 !important;
-                        padding: 0 !important;
-                    }
-                    .page-break-inside-avoid {
-                        page-break-inside: avoid !important;
-                        break-inside: avoid !important;
-                    }
-                }
-            `}</style>
+            {/* Sticky Mobile Bottom Action Bar */}
+            <div className="md:hidden fixed bottom-0 left-0 right-0 z-40 bg-white/95 backdrop-blur-md border-t border-gray-200 px-3 py-2.5 shadow-[0_-4px_20px_rgba(0,0,0,0.08)] print:hidden">
+                <div className="grid grid-cols-3 gap-2 max-w-lg mx-auto">
+                    <button
+                        type="button"
+                        onClick={handleSaveAllAsPng}
+                        disabled={saving || !hasActionableSelection}
+                        className="bg-purple-600 hover:bg-purple-700 text-white py-2.5 px-2 rounded-xl font-extrabold text-xs shadow-sm transition active:scale-95 disabled:opacity-50 flex items-center justify-center gap-1.5 cursor-pointer"
+                    >
+                        <FaImage className="w-3.5 h-3.5 shrink-0" />
+                        <span className="truncate">{saving ? (savingProgress || 'Saving...') : 'PNG'}</span>
+                    </button>
+                    <button
+                        type="button"
+                        onClick={handleDownloadPdf}
+                        disabled={saving || !hasActionableSelection}
+                        className="bg-emerald-600 hover:bg-emerald-700 text-white py-2.5 px-2 rounded-xl font-extrabold text-xs shadow-sm transition active:scale-95 disabled:opacity-50 flex items-center justify-center gap-1.5 cursor-pointer"
+                    >
+                        <FaFilePdf className="w-3.5 h-3.5 shrink-0" />
+                        <span className="truncate">A4 PDF</span>
+                    </button>
+                    <button
+                        type="button"
+                        onClick={handlePrint}
+                        disabled={!hasActionableSelection}
+                        className="bg-blue-600 hover:bg-blue-700 text-white py-2.5 px-2 rounded-xl font-extrabold text-xs shadow-sm transition active:scale-95 disabled:opacity-50 flex items-center justify-center gap-1.5 cursor-pointer"
+                    >
+                        <FaPrint className="w-3.5 h-3.5 shrink-0" />
+                        <span className="truncate">Print</span>
+                    </button>
+                </div>
+            </div>
             {/* Quick Edit Header Modal */}
             {editingHeaderModal && (
-                <div className="fixed inset-0 bg-black/60 backdrop-blur-xs z-[100] flex items-center justify-center p-4 animate-fadeIn print:hidden">
-                    <div className="bg-white rounded-2xl max-w-md w-full p-6 shadow-2xl border border-gray-200 space-y-4 animate-scaleUp">
-                        <div className="flex justify-between items-center border-b border-gray-150 pb-3">
+                <div className="fixed inset-0 bg-black/60 backdrop-blur-xs z-[100] flex items-center justify-center p-3 sm:p-4 animate-fadeIn print:hidden">
+                    <div className="bg-white rounded-2xl max-w-md w-full p-4 sm:p-6 shadow-2xl border border-gray-200 space-y-4 animate-scaleUp max-h-[90vh] overflow-y-auto">
+                        <div className="flex justify-between items-center border-b border-gray-200 pb-3">
                             <div className="flex items-center gap-2">
                                 <div className="w-8 h-8 rounded-lg bg-indigo-50 border border-indigo-200 flex items-center justify-center text-indigo-600">
                                     <FaPencilAlt className="w-4 h-4" />
@@ -4438,7 +4674,7 @@ export default function PrintOffersPage() {
                         onSubmit={handleCreateProductFromUnmatched}
                         className="bg-white rounded-2xl max-w-lg w-full p-4 sm:p-6 shadow-2xl border border-gray-200 space-y-4 animate-scaleUp"
                     >
-                        <div className="flex justify-between items-start border-b border-gray-150 pb-3">
+                        <div className="flex justify-between items-start border-b border-gray-200 pb-3">
                             <div className="flex items-center gap-3">
                                 <div className="w-10 h-10 rounded-xl bg-amber-50 border border-amber-200 flex items-center justify-center text-amber-700 shrink-0">
                                     <FaPlus className="w-4 h-4" />
@@ -4636,7 +4872,7 @@ export default function PrintOffersPage() {
                             </div>
                         </div>
 
-                        <div className="flex justify-end gap-2 pt-2 border-t border-gray-150">
+                        <div className="flex justify-end gap-2 pt-2 border-t border-gray-200">
                             <button
                                 type="button"
                                 onClick={() => setCreatingFromUnmatched(null)}
@@ -4660,7 +4896,7 @@ export default function PrintOffersPage() {
             {editingProduct && (
                 <div className="fixed inset-0 bg-black/60 backdrop-blur-xs z-[100] flex items-center justify-center p-3 sm:p-4 animate-fadeIn print:hidden">
                     <div className="bg-white rounded-2xl max-w-md w-full p-4 sm:p-6 shadow-2xl border border-gray-200 space-y-4 sm:space-y-5 animate-scaleUp">
-                        <div className="flex justify-between items-start border-b border-gray-150 pb-3">
+                        <div className="flex justify-between items-start border-b border-gray-200 pb-3">
                             <div className="flex items-center gap-3">
                                 <div className="w-12 h-12 rounded-xl bg-gray-100 border border-gray-200 overflow-hidden flex-shrink-0 flex items-center justify-center">
                                     <img src={getProxiedImageUrl(editImage)} className="w-full h-full object-contain p-0.5" />
@@ -4833,7 +5069,7 @@ export default function PrintOffersPage() {
                             </label>
                         </div>
 
-                        <div className="flex gap-2 justify-between items-center pt-2 border-t border-gray-150">
+                        <div className="flex gap-2 justify-between items-center pt-2 border-t border-gray-200">
                             <button
                                 type="button"
                                 onClick={handleDeleteProductFromDb}
@@ -4869,7 +5105,7 @@ export default function PrintOffersPage() {
             {/* Save Selection Preset Modal */}
             {savingPresetModal && (
                 <div className="fixed inset-0 bg-black/50 z-50 flex items-center justify-center p-4">
-                    <div className="bg-white rounded-2xl p-5 max-w-sm w-full shadow-2xl border border-gray-150 space-y-4 animate-in fade-in zoom-in duration-150">
+                    <div className="bg-white rounded-2xl p-5 max-w-sm w-full shadow-2xl border border-gray-200 space-y-4 animate-in fade-in zoom-in duration-150">
                         <div className="flex justify-between items-center border-b pb-2">
                             <h3 className="text-base font-extrabold text-gray-900 flex items-center gap-2">
                                 <FaBookmark className="text-emerald-600" /> Save Selection Preset

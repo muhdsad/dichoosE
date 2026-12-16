@@ -51,9 +51,9 @@ export default function AdminLayout({ children }) {
 
     // Protected Admin Layout
     return (
-        <div className="flex min-h-screen bg-gray-100 font-sans print:bg-white">
+        <div className="flex min-h-screen bg-gray-100 font-sans print:block print:min-h-0 print:bg-white">
             {/* Dropdown navigation is used for all screen sizes (desktop, tablet, mobile) */}
-            <div className="flex-1 flex flex-col overflow-hidden print:overflow-visible">
+            <div className="flex-1 flex flex-col overflow-hidden print:block print:min-h-0 print:overflow-visible">
                 {/* Header for All Screen Sizes */}
                 <header className="bg-white shadow-sm z-30 p-3 sm:p-4 flex justify-between items-center print:hidden relative border-b border-gray-200">
                     <Link href="/admin" className="flex items-center gap-2.5">
@@ -82,7 +82,7 @@ export default function AdminLayout({ children }) {
 
                         {/* Mobile Menu Items Overlay */}
                         {isMobileMenuOpen && (
-                            <div className="absolute right-0 mt-2 w-56 bg-white border border-gray-200 rounded-2xl shadow-xl z-50 py-2 divide-y divide-gray-150 animate-in fade-in zoom-in-95 duration-100">
+                            <div className="absolute right-0 mt-2 w-56 bg-white border border-gray-200 rounded-2xl shadow-xl z-50 py-2 divide-y divide-gray-100 animate-in fade-in zoom-in-95 duration-100">
                                 <div className="py-1">
                                     {navItems.map((item) => {
                                         const isActive = pathname === item.href || (pathname.startsWith(item.href) && item.href !== '/admin');
@@ -94,10 +94,10 @@ export default function AdminLayout({ children }) {
                                                 className={`flex items-center px-4 py-2.5 text-xs font-bold transition-colors ${
                                                     isActive 
                                                     ? 'bg-primary/10 text-primary border-l-4 border-primary' 
-                                                    : 'text-gray-600 hover:bg-gray-55'
+                                                    : 'text-gray-600 hover:bg-gray-50'
                                                 }`}
                                             >
-                                                <item.icon className={`mr-2.5 text-base ${isActive ? 'text-primary' : 'text-gray-450'}`} />
+                                                <item.icon className={`mr-2.5 text-base ${isActive ? 'text-primary' : 'text-gray-400'}`} />
                                                 <span>{item.name}</span>
                                             </Link>
                                         );
@@ -109,7 +109,7 @@ export default function AdminLayout({ children }) {
                                             setIsMobileMenuOpen(false);
                                             logout();
                                         }}
-                                        className="flex items-center w-full px-3 py-2 text-xs font-bold text-red-650 hover:bg-red-50 rounded-xl transition-colors cursor-pointer"
+                                        className="flex items-center w-full px-3 py-2 text-xs font-bold text-red-600 hover:bg-red-50 rounded-xl transition-colors cursor-pointer"
                                     >
                                         <FaSignOutAlt className="mr-2.5 text-base text-red-500" />
                                         <span>Logout</span>
@@ -120,7 +120,7 @@ export default function AdminLayout({ children }) {
                     </div>
                 </header>
 
-                <main className="flex-1 overflow-x-hidden overflow-y-auto bg-gray-100 p-2 sm:p-4 xl:p-6 print:p-0 print:bg-white print:overflow-visible">
+                <main className="flex-1 overflow-x-hidden overflow-y-auto bg-gray-100 p-2 sm:p-4 xl:p-6 print:p-0 print:m-0 print:bg-white print:overflow-visible print:min-h-0 print:block">
                     {children}
                 </main>
             </div>

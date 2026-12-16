@@ -26,7 +26,7 @@ export const viewport = {
 export default function RootLayout({ children }) {
   return (
     <html lang="en">
-      <body className="flex flex-col min-h-screen antialiased bg-slate-50 text-slate-900 font-sans" suppressHydrationWarning>
+      <body className="flex flex-col min-h-screen antialiased bg-slate-50 text-slate-900 font-sans print:block print:min-h-0 print:bg-white" suppressHydrationWarning>
         <AuthContextProvider>
           <CategoryProvider>
             <CartProvider>
@@ -34,7 +34,7 @@ export default function RootLayout({ children }) {
                 <div className="print:hidden">
                   <Navbar />
                 </div>
-                <main className="flex-grow">
+                <main className="flex-grow print:block print:min-h-0 print:m-0 print:p-0">
                   {children}
                 </main>
                 <div className="print:hidden">

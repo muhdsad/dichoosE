@@ -1,7 +1,14 @@
+"use client";
 import Link from 'next/link';
+import { usePathname } from 'next/navigation';
 import { FaWhatsapp } from 'react-icons/fa';
 
 const WhatsAppButton = () => {
+    const pathname = usePathname();
+    if (pathname?.startsWith('/admin')) {
+        return null;
+    }
+
     const phoneNumber = '918547246183'; // International format
     const message = 'Hello! I would like to know more about your products.';
 
